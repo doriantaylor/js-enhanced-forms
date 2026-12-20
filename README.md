@@ -21,16 +21,28 @@ as well as a constraint and partial application:
 
 
 ```turtle
-# Emitted downstream: the shifted CDF over lo..hi, which is what the
-# dynamical model consumes.
+# The primitive: a hazard function into the unit interval, curried first by
+# its declared parameters and then by run-time state (dwell count, the
+# queued-state flag, and a uniform variate). Nothing here assumes the
+# hazard is monotonic -- see the note on hazards below.
+<#beta-binomial-hazard> a tfo:Function ;
+  tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
+  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
+  tfo:implementation <#BBNHazard> .
+
+# Emitted downstream: the CDF over lo..hi, which is what the dynamical
+# model consumes. A prefix product of the hazard, so it cannot disagree
+# with the PMF -- both are views of the one function above, not separately
+# written functions that happen to be related.
 <#beta-binomial-shifted-cdf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
   tfo:implementation <#shiftedBBNCDF> .
 
-# Displayed in the widget: the unshifted PMF over 0..n where n = hi - lo.
-# It takes lo not at all and hi only as a width, so the same shape
-# describes any dwell-time window of that width.
+# Displayed in the widget: the PMF over 0..n where n = hi - lo. Also a
+# prefix product of the hazard, over the unshifted support. It takes lo
+# not at all and hi only as a width, so the same shape describes any
+# dwell-time window of that width.
 <#beta-binomial-pmf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-hi>, <#sbbn-lo> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-hi> <#sbbn-lo> ) ;
@@ -237,7 +249,7 @@ graph delta that will yield the following statements:
 This structure can then be used downstream to construct a partial
 function application.
 
-# The paradigm case: shifted beta binomial
+# The paradigm case: a dwell time with a beta-binomial hazard
 
 The dwell-time example is the design's test case, because its
 parameters are *not* all alike and the widget boundary falls between
@@ -262,26 +274,78 @@ and the shift is the addition of `lo` afterwards. Hence the
 `sh:lessThan` in the shape above and the linked-constraint requirement
 under [Dependencies & Conflicts](#dependencies--conflicts).
 
-## Two different functions, over two different domains
+## The hazard is the primitive
 
-The single most important thing to get right here, because it is easy
-to write down as one function and get both halves wrong:
+The functions above are named after distributions, but what the graph
+actually asserts is **one hazard function** with the others derived from
+it. This matters because it is the difference between two functions that
+are *supposed* to agree and one function viewed twice.
 
-**What is displayed** is the *unshifted* PMF over `0 … n`, where
-`n = hi - lo`. The SVG shows a PMF rather than a CDF because a PMF is
-more intuitive: its shape shows where the mass actually is, where a CDF
-curve says the same thing less legibly. Being unshifted, `lo` does not
+A dwell process is naturally expressed by its hazard — the probability of
+transiting at step `k`, given survival to `k` — which is what the
+semi-Markov machinery consumes everywhere else. From it:
+
+```
+hazard    h(k)      → [0, 1]        the primitive
+PMF       f(k) = h(k) · ∏_{i<k}(1 − h(i))
+CDF       S(k) =     ∏_{i≤k}(1 − h(i))
+```
+
+Both derived quantities are prefix products of the same `h`, so the
+displayed PMF and the emitted CDF cannot drift apart. Writing them as two
+independent functions would leave exactly that possibility open.
+
+**The hazard's signature is curried twice:**
+
+```
+(...params) → (d, q, U) → [0, 1]
+```
+
+first by its own declared parameters — the ones the form supplies — and
+then by run-time state. `d` is the dwell count; `U` is a uniform variate
+against which the hazard is compared to decide whether the transition
+fires; `q` is a boolean flag that most transitions ignore, existing for
+the case where an entity was queued because capacity was full and is now
+permitted to transit. Because capacity availability is not a function of
+dwell time it cannot be derived from `d`, so it is passed in.
+
+`q` is **state, not configuration**. It never appears in the form and must
+not be curried in at configuration time.
+
+**Hazards are not monotonic, and that is not an oversight.** There is no
+reason to assume a hazard climbs or falls, and several legitimate dwell
+shapes do neither — a bathtub hazard, likely early and again near the
+horizon, is an ordinary thing for a dwell time to be. So no monotonicity
+constraint belongs in the vocabulary, the SHACL shape, or the UI.
+
+The one real constraint is **termination**: over a finite support the last
+hazard must be 1, or mass leaks past the horizon. That is a statement
+about one element, not about the sequence.
+
+Note this is a different sense of "bathtub" from the presentation
+narrowing above, where it means the symmetric U a beta-binomial takes when
+`alpha` or `beta` falls below 1. That one is cosmetic and the widget may
+suppress it; this one is a modelling choice and must not be constrained
+from the UI side.
+
+## Two displayed quantities, over two different supports
+
+The hazard is one function, but it is viewed twice, and the views are over
+different domains — easy to write down as one thing and get both halves
+wrong:
+
+**What is displayed** is the PMF over `0 … n`, where `n = hi - lo`. The
+SVG shows a PMF rather than a CDF because a PMF is more intuitive: its
+shape shows where the mass actually is, where a CDF curve says the same
+thing less legibly. Being over the unshifted support, `lo` does not
 appear in it at all — only the width `n` matters. So changing `lo` and
 changing `hi` by the same amount leaves the picture identical, which is
 exactly right: the dwell time shifts, the shape does not.
 
-**What is emitted**, downstream to the dynamical model, is the
-*shifted* CDF — a `tfo:Partial` application over the support
-`lo … hi`. The model wants a CDF, and it wants it on the absolute
-dwell times, so this is where the shift by `lo` lives.
-
-They are different functions, with different supports and different
-shapes, and neither can be derived from the other by a relabelling:
+**What is emitted**, downstream to the dynamical model, is the CDF — a
+`tfo:Partial` application over the support `lo … hi`. The model wants a
+CDF, and it wants it on the absolute dwell times, so this is where the
+shift by `lo` lives.
 
 | | Displayed | Emitted |
 |---|---|---|
@@ -289,6 +353,21 @@ shapes, and neither can be derived from the other by a relabelling:
 | Support | `0 … n` | `lo … hi` |
 | Shift | none | `+ lo` |
 | Why | legibility | what the model consumes |
+| Derived from | `h` by prefix product | `h` by prefix product |
+
+The last row is the point: they are not independent functions. They are
+two views of the one hazard, over two supports.
+
+### The shift moves labels, not geometry
+
+Worth stating because the table above makes the two views look further
+apart than they are. Rendered at a fixed width, the PMF over `0 … n` and
+the same distribution over `lo … hi` produce **identical x positions and
+identical y values** — the same number of points, the same segment widths.
+Only the axis annotation differs.
+
+So the shift is a labelling concern for the display, and a genuine
+difference only for the emitted CDF.
 
 ## Steppedness follows from the support, and it is now unambiguous
 
@@ -304,8 +383,17 @@ is the probabilities, which are decimals. It is stepped because its
 *argument* is discrete. Stating it as "the support is integer" makes
 the rule both correct and directly checkable.
 
+With the hazard as the primitive this stops being a rule at all. A hazard
+indexed by integer steps *produces* an integer-supported prefix product,
+so steppedness is a consequence of how the function is indexed rather
+than a property anything has to declare. Nothing needs to say "this one
+steps".
+
 The cost difference is real as well: `n + 1` bars versus one sample per
-pixel column, so the discrete case is substantially cheaper.
+pixel column, so the discrete case is substantially cheaper. Note `n + 1`,
+not `n`: a beta-binomial counts successes in `n` trials, so zero is in the
+support and there are `n + 1` outcomes. For the dwell case (`n = 4`) that
+is five bars, not four.
 
 The 2019 simulator computed a family-specific scale (`2` for beta,
 `2 / (n + 1)` for beta-binomial) rather than using a fixed one, so the
@@ -479,14 +567,22 @@ three genuinely distinct functions, not three views of one:
 
 | Role | Function | Inputs | Output |
 |---|---|---|---|
-| Displayed | unshifted PMF over `0 … n` | integer `0 … n` | probability |
-| Emitted | shifted CDF over `lo … hi` | integer `lo … hi` | probability |
+| Displayed | PMF over `0 … n` | integer `0 … n` | probability |
+| Emitted | CDF over `lo … hi` | integer `lo … hi` | probability |
 | Gesture | pointer → parameters | coordinates, current `(alpha, beta)`, tuning | a `(alpha, beta)` pair |
+
+Two of the three *are* views of one function — the PMF and the CDF are
+both prefix products of the hazard — but they are still three distinct
+**roles**, and it is the roles the widget class relates. The distinction
+between "one function viewed twice" and "one role" is worth holding onto:
+the PMF and CDF cannot disagree about the underlying process, but nothing
+derives the gesture from them, and nothing about displaying the PMF tells
+you what to emit.
 
 The gesture is unlike the other two in kind: its inputs are not the
 model's domain and its output is not a probability but a parameter
-setting. The displayed and emitted functions share a domain type but
-differ in support, shift, and shape.
+setting. The displayed and emitted views share a domain type but differ
+in support, shift, and shape.
 
 Confusing any two produces a plausible design that is subtly wrong:
 
@@ -494,11 +590,10 @@ Confusing any two produces a plausible design that is subtly wrong:
   needs a cumulative distribution.
 - **Displaying the CDF** makes the widget less readable — a rising
   curve instead of the mass's actual shape.
-- **Shifting the displayed PMF** would make `lo` change the picture
+- **Shifting the displayed view** would make `lo` change the picture
   when it should only move the dwell time.
 - **Treating the gesture as one of the family** would make it look like
-  it needed a `tfo:range` in probabilities, when its output is
-  parameters.
+  it emitted probabilities, when its output is parameters.
 
 Keeping them as separate graph resources is what makes each of these
 differences explicit, checkable, and configurable.
@@ -621,7 +716,7 @@ pointer events will limit how many.)
 
 Often there will be two or more controls that are linked such that one
 has to change when another does. For example, the `#sbbn-lo` and
-`#sbbn-hi` properties on the shifted beta binomial, `#sbbn-hi` must be
+`#sbbn-hi` properties on the dwell-time hazard, `#sbbn-hi` must be
 a higher than `#sbbn-lo`. this involves not just changing the input's
 `min=` attribute on `#sbbn-hi`, but also pushing it _up_ when
 `#sbbn-lo` is increased. Likewise `#sbbn-lo` should get pushed down
