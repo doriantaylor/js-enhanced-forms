@@ -88,4 +88,3 @@ export const attach = function (form, graph, options = {}) {
     return form;
 };
 
-export default attach;

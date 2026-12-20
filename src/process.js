@@ -55,4 +55,3 @@ export const processForm = function (form, data, options = {}) {
     return kv.process(data || new FormData(form));
 };
 
-export default processForm;
