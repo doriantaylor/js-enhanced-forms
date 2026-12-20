@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>enhanced-forms fixture</title>
+</head>
+<body>
+<!--
+    The corrected fixture, authored from the failure modes the RDFa
+    probe observed in the README's example form. Unlike the README's
+    markup this page:
+
+    * declares the prefixes it uses (`xsd:`), so `datatype=` resolves;
+    * keeps `property=` fragments, which rdfa-utils resolves against
+      the document base (the README's own extraction problem is
+      recorded in the errata, not reproduced here).
+
+    The alpha/beta controls use `content="1.0"` where the README
+    shows `content="1"`: the README's form block is internally
+    inconsistent with its own expected output (`value="1.0"`). This
+    deviation is recorded in the errata.
+
+    The form is deliberately NOT nested inside the extracting element:
+    a form inside an `about=` ancestor would confuse subject
+    resolution for the controls. Real pages keep the vocabulary
+    elsewhere, as the README says.
+-->
+<div id="definitions" prefix="xsd: http://www.w3.org/2001/XMLSchema#
+  tfo: http://vocab.methodandstructure.com/transformation#"
+  about="#dwell-time" typeof="tfo:Partial">
+  <meta property="#sbbn-lo" datatype="xsd:integer" content="10">
+  <meta property="#sbbn-hi" datatype="xsd:integer" content="20">
+  <meta property="#bn-alpha" datatype="xsd:decimal" content="1.0">
+  <meta property="#bn-beta" datatype="xsd:decimal" content="1.0">
+</div>
+
+<form id="the-form">
+  <p>The state will remain on between
+    <span about="#dwell-time">
+      <input type="number" id="in-lo" property="#sbbn-lo"
+             datatype="xsd:integer" content="10">
+    </span>
+    and
+    <span about="#dwell-time">
+      <input type="number" id="in-hi" property="#sbbn-hi"
+             datatype="xsd:integer" content="20">
+    </span>
+    weeks
+  </p>
+
+  <span about="#dwell-time">
+    <input type="number" id="in-alpha" property="#bn-alpha"
+           datatype="xsd:decimal" content="1.0">
+    <input type="number" id="in-beta" property="#bn-beta"
+           datatype="xsd:decimal" content="1.0">
+  </span>
+
+  <button type="submit">Submit</button>
+</form>
+
+<!--
+    The element fixture: an element that upgrades before attach(),
+    which must stand by without throwing.
+-->
+<ml-probe id="standby" about="#dwell-time">
+  <input type="number" id="in-inner" property="#sbbn-lo"
+         datatype="xsd:integer" content="10">
+</ml-probe>
+
+<script type="module" src="/test/browser/init.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>README as shown — RDFa probe</title>
+</head>
+<body>
+<!--
+    The README's example form EXACTLY as written. No `prefix=`
+    declarations, fragment predicates, `content=` on the inputs.
+
+    This page exists to record what extraction actually does with the
+    author's markup. It is a probe, not a fixture: the corrected
+    fixture used by the tests is page.html.
+-->
+<form id="readme">
+  <p>The state will remain on between <span about="#dwell-time"><input type="number" id="r-lo" property="#sbbn-lo" datatype="xsd:integer" content="10"/> and <input type="number" id="r-hi" property="#sbbn-hi" datatype="xsd:integer" content="20"/> weeks</span>
+  <span about="#dwell-time">
+    <input type="number" id="r-alpha" property="#bn-alpha" content="1" datatype="xsd:decimal"/>
+    <input type="number" id="r-beta" property="#bn-beta" content="1" datatype="xsd:decimal"/>
+  </span>.</p>
+</form>
+
+<script type="module" src="/test/browser/readme-probe.js"></script>
+</body>
+</html>
