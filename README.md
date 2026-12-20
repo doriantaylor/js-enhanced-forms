@@ -88,6 +88,16 @@ as well as a constraint and partial application:
 # piled at both ends with little between, which reads badly as a
 # sparkline. That is a property of the widget, not of the function, so
 # it is carried by the widget and not by the parameter range.
+#
+# N.B. "bathtub" means two different things in this document and only
+# this one is narrowed against. Here it is a SHAPE of the beta-binomial
+# when alpha or beta is below 1 — a symmetric U, presentational, and the
+# widget is entitled to suppress it. The other is a bathtub HAZARD in the
+# semi-Markov sense (transitions likely early, unlikely in the middle,
+# likely at the horizon), which is a modelling choice belonging to the
+# transition function and must not be narrowed against anywhere. See the
+# hazard discussion below.
+
 <#gte-1> a rdfs:Datatype ;
   owl:equivalentClass [
     a owl:DatatypeRestriction ;
@@ -159,6 +169,18 @@ as well as a constraint and partial application:
 > beta-binomial is actually defined on, so another consumer of the same
 > parameter is unaffected. Keeping the narrowing on the widget is what
 > makes that possible.
+>
+> **This bathtub is not the hazard bathtub.** The word appears twice in
+> this document for two unrelated things, and only this one is ever
+> narrowed against. Above, it is the symmetric U *shape* a beta-binomial
+> takes when `alpha` or `beta` falls below 1 — cosmetic, and fair game
+> for the widget to suppress. The other is a bathtub *hazard* in the
+> semi-Markov sense: transitions likely early, unlikely through the
+> middle, likely again near the horizon. That one is a modelling
+> decision, it belongs to the transition function, and it must not be
+> constrained by anything on the UI side. A shape that enforced
+> monotonicity on a hazard would reject it — see the note on
+> monotonicity below.
 >
 > **No `tfo:accepts`/`tfo:returns`.** Those describe content types
 > crossing a `QUERY` request, which is not what an in-process function
