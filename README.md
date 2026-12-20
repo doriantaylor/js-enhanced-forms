@@ -21,34 +21,36 @@ as well as a constraint and partial application:
 
 
 ```turtle
+# Emitted downstream: the shifted CDF over lo..hi, which is what the
+# dynamical model consumes.
 <#beta-binomial-shifted-cdf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
   tfo:range xsd:decimal ;
   tfo:implementation <#shiftedBBNCDF> .
 
-<#beta-binomial-shifted-pmf> a tfo:Function ;
-  tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
-  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
+# Displayed in the widget: the unshifted PMF over 0..n where n = hi - lo.
+# It takes lo not at all and hi only as a width, so the same shape
+# describes any dwell-time window of that width.
+<#beta-binomial-pmf> a tfo:Function ;
+  tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-hi>, <#sbbn-lo> ;
+  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-hi> <#sbbn-lo> ) ;
   tfo:range xsd:decimal ;
-  tfo:implementation <#shiftedBBNPMF> .
+  tfo:implementation <#BBNPMF> .
 
-<!--
-  Note the open question below: both functions have a decimal *range*,
-  but the PMF's *support* is the integers lo..hi, which is what makes
-  it stepped. "Integer range implies stepped" is a shorthand that does
-  not survive contact with a PMF.
--->
+# Pointer deltas -> (alpha, beta). Unlike the two above, its output is a
+# parameter setting rather than a probability, and its tuning parameters
+# (x-scale, y-scale) are what the 2019 simulator hardcoded as /200, /25.
 <#sparkline-parameters> a tfo:Function ;
+  tfo:parameter <#bn-alpha>, <#bn-beta>, <#gx-scale>, <#gy-scale> ;
+  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#gx-scale> <#gy-scale> ) ;
   tfo:implementation <#pointerToParameters> .
 
-<!--
-  The widget: what to display, what to send downstream, and how to
-  turn gestures into parameters. The `ui:` namespace is provisional —
-  see the note below.
--->
+# The widget: what to display, what to send downstream, how to turn
+# gestures into parameters, and which parameters it owns. The ui:
+# namespace is provisional -- see the note below.
 <#dwell-time-sparkline> a ui:Widget ;
-  ui:displays <#beta-binomial-shifted-pmf> ;
+  ui:displays <#beta-binomial-pmf> ;
   ui:emits <#beta-binomial-shifted-cdf> ;
   ui:gesture <#sparkline-parameters> ;
   ui:edits <#bn-alpha>, <#bn-beta> .
@@ -192,53 +194,66 @@ That split is not arbitrary. `alpha` and `beta` are what a pointer
 gesture manipulates, so they belong to the widget. `lo` and `hi` read
 as prose ("between 10 and 20 weeks") and must stay ordinary controls in
 the paragraph flow, individually addressable and operable without the
-sparkline. `lo` and `hi` also determine the *domain*: `n = hi - lo` for
-an ordinary beta binomial, so `hi > lo` with both integers, and the
-shift is the addition of `lo` afterwards. Note that `hi` therefore
-constrains `n`, hence the `sh:lessThan` in the shape above and the
-linked-constraint requirement described under [Dependencies &
-Conflicts](#dependencies--conflicts).
+sparkline — clickable, and reachable by a screen reader. The pointer
+gesture is an *addition* to those controls, never a replacement for
+them.
 
-## Discrete versus continuous rendering
+`lo` and `hi` are also structural rather than shape parameters: for an
+ordinary beta binomial `n = hi - lo`, so `hi > lo` with both integers,
+and the shift is the addition of `lo` afterwards. Hence the
+`sh:lessThan` in the shape above and the linked-constraint requirement
+under [Dependencies & Conflicts](#dependencies--conflicts).
 
-The shifted beta binomial is a **step function** (a PMF over integers),
-whereas the continuous members of the family are rendered as a polygon
-sampled at regular intervals. The `<polygon>` in the template therefore
-needs two rendering modes.
+## Two different functions, over two different domains
 
-The rule of thumb is "an integer range means stepped", and that is
-right for the cases that matter — but it is worth being precise about
-what is integer, because a PMF is a case where the shorthand does not
-literally hold. A PMF's **range** is the probabilities, which are
-decimals; its **support** is the integers. It is a step function
-because the *argument* is discrete, not because the value is.
+The single most important thing to get right here, because it is easy
+to write down as one function and get both halves wrong:
 
-So whichever way this is expressed, the integer-ness that matters is
-of the **support**, not of `tfo:range` as proposed above. Three ways to
-square that, none settled:
+**What is displayed** is the *unshifted* PMF over `0 … n`, where
+`n = hi - lo`. The SVG shows a PMF rather than a CDF because a PMF is
+more intuitive: its shape shows where the mass actually is, where a CDF
+curve says the same thing less legibly. Being unshifted, `lo` does not
+appear in it at all — only the width `n` matters. So changing `lo` and
+changing `hi` by the same amount leaves the picture identical, which is
+exactly right: the dwell time shifts, the shape does not.
 
-1. **Derive from the support datatype** — which needs a term for the
-   support, since `tfo:range` is about values.
-2. **Assert it per function** — `spv:stepped`, simple but duplicative.
-3. **Let the implementation declare it** — the function knows whether
-   it is discrete, so the renderer asks it rather than inferring.
+**What is emitted**, downstream to the dynamical model, is the
+*shifted* CDF — a `tfo:Partial` application over the support
+`lo … hi`. The model wants a CDF, and it wants it on the absolute
+dwell times, so this is where the shift by `lo` lives.
 
-This is recorded as an open question in `tfo-expansions.org`; the
-implementation should not guess at it.
+They are different functions, with different supports and different
+shapes, and neither can be derived from the other by a relabelling:
 
-That this behaviour was the 2019 simulator's is worth stating, because
-it is easy to mistake for a style choice: there, the discrete case
-built each bar from *a pair of points at the same height*, and the
-continuous case sampled one point per pixel column and let the polygon
-interpolate. The sampling cost differs accordingly — `n + 1` bars
-versus one sample per column — so the discrete case is substantially
-cheaper as well as different in shape.
+| | Displayed | Emitted |
+|---|---|---|
+| Kind | PMF | CDF |
+| Support | `0 … n` | `lo … hi` |
+| Shift | none | `+ lo` |
+| Why | legibility | what the model consumes |
 
-The same source also normalised by a family-specific default maximum
+## Steppedness follows from the support, and it is now unambiguous
+
+The displayed PMF's support is `0 … n`, which is integer-valued, so it
+renders as a step function: each bar is a pair of points at the same
+height. Continuous relatives sample one point per pixel column and let
+the polygon interpolate. The rendering mode therefore follows from the
+support, and a new distribution needs no per-widget configuration.
+
+This is the corrected form of "an integer range means stepped". The
+earlier shorthand was wrong in a way worth recording: a PMF's *range*
+is the probabilities, which are decimals. It is stepped because its
+*argument* is discrete. Stating it as "the support is integer" makes
+the rule both correct and directly checkable.
+
+The cost difference is real as well: `n + 1` bars versus one sample per
+pixel column, so the discrete case is substantially cheaper.
+
+The 2019 simulator also normalised to a family-specific maximum
 (`2` for beta, `2 / (n + 1)` for beta-binomial) rather than a fixed
-scale, so the height a widget draws to is a function of the parameters.
-If that behaviour is kept, the widget also needs a normalisation
-constant from the function, not just the samples.
+scale, so the height drawn to is a function of the parameters. If that
+behaviour is kept, the widget needs a normalisation constant from the
+displayed function, not just its samples.
 
 ## The gesture function, parametrized
 
@@ -257,53 +272,103 @@ alpha = mu * nu, beta = (1 - mu) * nu
 alpha = max(alpha, 1), beta = max(beta, 1)
 ```
 
-Four things follow from this, and they shape the function's contract:
+Three things follow, and they shape the function's contract:
 
 - **The gesture is a function of the parameter vector, not a constant.**
-  It must read current values, transform, apply the delta, and invert
-  the transform back to the parameters. Location on X and scale on Y is
-  the natural mapping for a two-parameter family, and it is what makes
-  the gesture feel like the plot itself is moving.
+  It reads current values, transforms, applies the delta, and inverts
+  the transform back. Location on X and scale on Y is the natural
+  mapping for a two-parameter family, and it is what makes the gesture
+  feel like the plot itself is moving.
 - **The clamps are domain constraints, not cosmetics.** `alpha >= 1`
   because a beta parameter below 1 inverts the distribution and makes
-  the integral slow; the `mu` bounds keep it away from degenerate
-  endpoints. These are the *same* constraints the SHACL shape states,
-  so they should not be allowed to drift apart — the gesture should
-  derive them rather than hard-code them.
-- **The scale factors were magic numbers** (`/200`, `/25`) with an
-  `XXX we may want to make this configurable` comment — the
-  hardcoded tuning parameters from the original. They depend on family
-  and widget size, so they are the natural first candidates for
-  graph-side configuration.
+  the integral slow; the `mu` bounds keep it off degenerate endpoints.
+  These are the *same* constraints the SHACL shape states, so they
+  should be derived rather than duplicated — otherwise the shape and
+  the gesture can drift apart.
 - **Rendering is guarded on an actual parameter change**, so
   sub-precision movement does not trigger re-renders. With
   integration-based rendering that is the difference between smooth and
   unusable.
 
-The gesture writes to the inputs and then re-reads them to render,
-which is the same "inputs are the single source of truth" contract the
+The gesture writes to the inputs and then re-reads them to render, so
+the inputs remain the single source of truth — the same contract the
 paragraph inputs already have.
 
-## Three functions, not one
+## The gesture's tuning parameters
 
-The single most important consequence — and the reason the `ui:` class
-exists at all — is that this one widget involves three distinct
-functions:
+That leaves the hardcoded numbers, which the original flagged itself:
 
-- **Displayed:** the PMF. A PMF is more legible as a sparkline than a
-  CDF, because its shape shows where the mass is.
-- **Emitted:** the CDF. The dynamical model wants a CDF, so this is what
-  goes downstream as the `tfo:Partial`'s `tfo:function`.
-- **Gesture:** the function mapping pointer deltas to a `(alpha, beta)`
-  pair. This one is unlike the other two: its *inputs* are not the
-  model parameters but screen coordinates and current parameter values,
-  and its *output* is a parameter setting.
+```js
+// these scale the effect of the pointer
+// XXX we may want to make this configurable
+mu += delta.x / 200;
+nu -= delta.y / 25;
+```
 
-Confusing any two of these produces a plausible design that is subtly
-wrong — sending the PMF downstream gives the model the wrong thing, and
-displaying the CDF makes the widget less readable. Keeping them as
-separate graph resources is what makes the difference explicit and
-configurable.
+These are what the author remembers as "hardcoded tuning parameters",
+and they are the natural next thing to put in the graph. But they are
+not interchangeable with the clamps, and conflating the two would be a
+mistake:
+
+| | Clamps | Tuning |
+|---|---|---|
+| Example | `alpha >= 1`, `0.01 <= mu <= 0.99` | `x / 200`, `y / 25` |
+| Status | domain constraint | ergonomic preference |
+| Source of truth | the distribution's validity | how it should feel |
+| In the graph? | should be, so it cannot drift | should be, so it can vary |
+
+**Why tuning belongs in the graph.** The scale factors depend on the
+family and on the widget's rendered size: a 100-unit-wide sparkline and
+a 40-unit-wide one need different divisors to feel the same, and a beta
+and a Pareto need different mappings for their different parameter
+geometry. Hardcoding them makes the element work at one size and one
+distribution.
+
+**What that needs.** The gesture function is an ordinary
+`tfo:Function`, so its tuning parameters are ordinary
+`tfo:Parameter` resources with declared ranges and defaults — the same
+mechanism `alpha` and `beta` already use. That is the satisfying
+consequence: no new vocabulary is required for tuning, only the
+discipline to declare `x-scale` and `y-scale` as parameters rather than
+constants.
+
+**What is not yet decided.** Whether tuning hangs off the gesture
+function itself, or off the widget (since it depends on rendered size,
+which is a widget concern rather than a function one). The honest
+answer is probably the widget, or a pair — but that is a design
+question for when `ml-sparkline` is actually built, and recorded rather
+than guessed at here.
+
+## Why this needs three functions and a widget class
+
+Summarising, because the reason `ui:` exists at all is that these are
+three genuinely distinct functions, not three views of one:
+
+| Role | Function | Inputs | Output |
+|---|---|---|---|
+| Displayed | unshifted PMF over `0 … n` | integer `0 … n` | probability |
+| Emitted | shifted CDF over `lo … hi` | integer `lo … hi` | probability |
+| Gesture | pointer → parameters | coordinates, current `(alpha, beta)`, tuning | a `(alpha, beta)` pair |
+
+The gesture is unlike the other two in kind: its inputs are not the
+model's domain and its output is not a probability but a parameter
+setting. The displayed and emitted functions share a domain type but
+differ in support, shift, and shape.
+
+Confusing any two produces a plausible design that is subtly wrong:
+
+- **Sending the PMF downstream** gives the model a density where it
+  needs a cumulative distribution.
+- **Displaying the CDF** makes the widget less readable — a rising
+  curve instead of the mass's actual shape.
+- **Shifting the displayed PMF** would make `lo` change the picture
+  when it should only move the dwell time.
+- **Treating the gesture as one of the family** would make it look like
+  it needed a `tfo:range` in probabilities, when its output is
+  parameters.
+
+Keeping them as separate graph resources is what makes each of these
+differences explicit, checkable, and configurable.
 
 # Elements
 
