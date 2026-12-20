@@ -287,11 +287,81 @@ the rule both correct and directly checkable.
 The cost difference is real as well: `n + 1` bars versus one sample per
 pixel column, so the discrete case is substantially cheaper.
 
-The 2019 simulator also normalised to a family-specific maximum
-(`2` for beta, `2 / (n + 1)` for beta-binomial) rather than a fixed
-scale, so the height drawn to is a function of the parameters. If that
-behaviour is kept, the widget needs a normalisation constant from the
-displayed function, not just its samples.
+The 2019 simulator computed a family-specific scale (`2` for beta,
+`2 / (n + 1)` for beta-binomial) rather than using a fixed one, so the
+height drawn to is a function of the parameters. That instinct is
+right, though its beta-binomial value is a floor rather than a
+normaliser — see the shim discussion below, which checks it
+numerically. Either way the widget needs a scale from the displayed
+function, not just its samples.
+
+## The display function and its shim to the polygon
+
+The intent is that the display function emits polygon points *naïvely*:
+`render()` reads the current parameter values and emits the whole point
+list again, with no incremental update and no diffing. Any change to a
+semantic parameter — `alpha`, `beta`, `n` — redraws from scratch.
+
+That is affordable, and the arithmetic says so rather than the intuition:
+
+| Case | Points per redraw | With the template's 100-unit width |
+|---|---|---|
+| Discrete (PMF over `0 … n`) | `2(n + 1)` | 22 for `n = 10` |
+| Continuous | `width + 1` | 101 |
+
+`n` is a dwell-time window of weeks, so it is small — tens, not
+thousands. A 22-point `points=` attribute rewrite on every `change`
+event is nothing. Even the continuous case at 101 points is a string
+concatenation of a few kilobytes. Naïve redraw is the right default
+here, and any cleverness would be optimising a non-problem.
+
+**So is there another function? Yes — but not between the PMF and the
+polygon.** The missing function sits between the *parameters* and the
+*samples*, and it is a presentation concern:
+
+```
+        tfo:Function (PMF)          ← domain: integers, range: probabilities
+                │
+        sample over the support      ← support, normalisation, sample count
+                │
+        [[x, y], …]                  ← display coordinates
+                │
+        points= attribute            ← the polygon
+```
+
+The PMF should *not* be asked to emit polygon points. It is a
+`tfo:Function` with a declared range in probabilities; making it return
+screen coordinates would mean a function whose range depends on the
+widget's viewBox, which is nonsense as RDF and useless to any other
+consumer. The PMF stays what it is, and the shim does the presentation
+work:
+
+- **Choose the sampling**: every integer in the support, versus one
+  sample per column.
+- **Normalise**: so the tallest bar fills the height. Note that the
+  2019 code's `2 / (n + 1)` is *not* a normaliser — it is a floor
+  (`var dmax = 2 / (p.n + 1)`, then `if (max < dmax) max = dmax`),
+  which only prevents the scale collapsing for a very flat
+  distribution. Checked numerically: with `n = 10`, `alpha = 4`,
+  `beta = 3`, the peak PMF is 0.157 against a floor of 0.182, so bars
+  render at about 0.87 of a 20-unit box — roughly 4% of the height.
+  The scale wants to be an actual normaliser, peak-to-height, with the
+  floor retained only as a guard against a flat distribution.
+- **Map to coordinates**: domain to X, probability to Y, flipped because
+  SVG's Y grows downward.
+- **Emit the step pairs**: two points per value at the same height for
+  discrete, one point per column for continuous.
+
+This is a fourth function, but it is *not* a fourth semantic one. It has
+no `tfo:Function` identity and needs no parameters of its own: it is
+derived entirely from the displayed function plus the widget's geometry.
+Calling it a view or a projection rather than a function may be more
+honest — it is the thing that turns a function into a picture.
+
+**What this does not change**: the gesture still writes to the inputs,
+and `render()` still re-reads them, so the inputs remain the single
+source of truth and the pointer is just one of several ways to change
+them.
 
 ## The gesture function, parametrized
 
