@@ -1,13 +1,58 @@
 {
-  "name": "@methodandstructure/enhanced-forms",
-  "version": "0.0.1",
-  "description": "Enhanced forms",
-  "main": "src/index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "Dorian Taylor <code+npm@doriantaylor.com> (https://methodandstructure.com/)",
-  "license": "Apache-2.0",
-  "type": "module"
+    "name": "@methodandstructure/enhanced-forms",
+    "version": "0.0.1",
+    "description": "RDF-enhanced Web forms",
+    "keywords": [
+        "RDF",
+        "RDFa",
+        "HTML",
+        "form",
+        "RDF-KV"
+    ],
+    "homepage": "https://github.com/doriantaylor/js-enhanced-forms#readme",
+    "bugs": {
+        "url": "https://github.com/doriantaylor/js-enhanced-forms/issues"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git://github.com/doriantaylor/js-enhanced-forms.git"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "license": "Apache-2.0",
+    "author": "Dorian Taylor <code+npm@doriantaylor.com> (https://methodandstructure.com/)",
+    "type": "module",
+    "main": "dist/enhanced-forms.js",
+    "exports": {
+        ".": "./dist/enhanced-forms.js"
+    },
+    "files": [
+        "dist/",
+        "src/"
+    ],
+    "scripts": {
+        "serve": "serve -l 3723 .",
+        "build:deps": "pnpm --dir ../js-rdfa-utils build",
+        "build": "pnpm build:deps && esbuild src/index.js --bundle --format=esm --outfile=dist/enhanced-forms.js",
+        "build:minify": "esbuild src/index.js --bundle --format=esm --minify --outfile=dist/enhanced-forms.min.js",
+        "test:unit": "node --test test/fields.test.js test/rdf-kv.test.js test/exports.test.js",
+        "test": "pnpm build && playwright test && pnpm test:unit",
+        "build:docs": "jsdoc -c jsdoc.json",
+        "lint": "eslint src test",
+        "check": "pnpm lint && pnpm test"
+    },
+    "dependencies": {
+        "@methodandstructure/rdf-kv": "^0.0.1",
+        "@methodandstructure/rdfa-utils": "link:../js-rdfa-utils",
+        "rdflib": "^2.4.2"
+    },
+    "devDependencies": {
+        "@playwright/test": "~1.64.1",
+        "esbuild": "^0.28.2",
+        "eslint": "^10.17.0",
+        "jsdoc": "^4.0.5",
+        "playwright": "~1.64.1",
+        "serve": "^14.2.6"
+    }
 }

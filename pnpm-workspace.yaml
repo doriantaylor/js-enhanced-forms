@@ -1,0 +1,20 @@
+allowBuilds:
+  esbuild: true
+  playwright: true
+# pnpm v12 reads build-script trust from this file even for
+# standalone projects (per its own guidance). this is a trust
+# declaration, not a workspace: esbuild's and playwright's
+# postinstalls are allowed; nothing else is.
+
+# Single-copy guard for rdflib.
+#
+# This package bundles everything it ships: rdflib, rdf-kv, and
+# rdfa-utils. rdfa-utils asks for rdflib ^2.4.2 and rdf-kv for ^2.4.1,
+# which overlap today but are free to diverge. Pinning here collapses
+# both to one installed copy, so the bundle cannot end up with two
+# Store implementations and rdf-kv's Delta.apply() working against the
+# wrong one. (The override lives in this file because pnpm v12 no
+# longer reads the `pnpm.overrides` field in package.json; it ignores
+# it with a warning, which would have left the guard silently absent.)
+overrides:
+  rdflib: ^2.4.2
