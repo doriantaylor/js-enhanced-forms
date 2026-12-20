@@ -38,6 +38,15 @@ import { lookup, has } from './registry.js';
 export const DEFAULT_PIXELS_PER_STEP = 10;
 
 /**
+ * How far the pointer must travel before a press becomes a drag.
+ *
+ * Without this a click would nudge the value by whatever pixel of wobble
+ * the user's hand produced, which is the difference between a control
+ * you can click into and one you cannot.
+ */
+export const DRAG_THRESHOLD = 3;
+
+/**
  * The controls this can drive.
  */
 export const DRAGGABLE_SELECTOR = 'input[type="number"], input[type="range"]';
@@ -104,6 +113,18 @@ const optionalBound = function (element, name) {
  */
 export const quantise = function (value, input) {
     const step = numericAttribute(input, 'step', 1);
+
+    // `step="0"` is invalid HTML that browsers treat as "any step". Here
+    // it would make the division below produce NaN and write the string
+    // "NaN" into the control, which is worse than refusing to use it.
+    if (!(step > 0)) {
+        throw new TypeError(
+            'Cannot quantise a control with step=' +
+            JSON.stringify(input.getAttribute('step')) + '; a step must ' +
+            'be a positive number'
+        );
+    }
+
     const base = optionalBound(input, 'min') ?? 0;
     const low = optionalBound(input, 'min');
     const high = optionalBound(input, 'max');
@@ -197,7 +218,14 @@ export const attachDrag = function (input, options = {}) {
 
     let origin = null;
     let originValue = null;
-    let grabbed = false;
+    let moved = false;
+
+    // The pointer currently driving a drag, or null. Tracked by id
+    // rather than as a boolean so a second finger cannot hijack a drag
+    // in progress, and so a pointerup from another pointer cannot end
+    // it. On a touch device a stray second contact would otherwise make
+    // the value jump.
+    let activePointer = null;
 
     /**
      * Compute the value for a total offset from the grab.
@@ -225,31 +253,64 @@ export const attachDrag = function (input, options = {}) {
 
     const onPointerDown = function (event) {
         // Only the primary button, and only one pointer at a time.
-        if (event.button !== 0 || grabbed) return;
+        if (event.button !== 0 || activePointer !== null) return;
 
-        grabbed = true;
+        activePointer = event.pointerId;
         origin = { x: event.clientX, y: event.clientY };
+
+        // A click must not change the value, so the drag only begins
+        // once the pointer has actually travelled. Until then the value
+        // at grab time is what any movement is measured from -- which
+        // is also why the origin value is captured here rather than on
+        // the first move.
         originValue = Number(input.value) || 0;
+        moved = false;
 
         input.setPointerCapture?.(event.pointerId);
         input.setAttribute('dragging', '');
 
-        event.preventDefault();
+        // Suppress text selection for the duration of the drag. This is
+        // what preventDefault() was doing on pointerdown, but doing it
+        // here rather than there keeps click-to-focus working — which
+        // matters, because a control you cannot click into cannot be
+        // typed into, and a drag and a typed value are supposed to be
+        // the same path.
+        input.style.userSelect = 'none';
+
+        // Deliberately *not* preventDefault(): dragging must not cost
+        // the control its click-to-focus, or the typed half of the
+        // contract — a drag and a typed value being the same path —
+        // would be unreachable by mouse. `touch-action: none` in CSS is
+        // the right place to stop the page panning instead.
     };
 
     const onPointerMove = function (event) {
-        if (!grabbed || !origin) return;
+        if (activePointer !== event.pointerId || !origin) return;
 
-        writeValue(input, valueFor(
-            event.clientX - origin.x, event.clientY - origin.y
-        ));
+        const dx = event.clientX - origin.x;
+        const dy = event.clientY - origin.y;
+
+        // Below the drag threshold, do nothing at all: a click that
+        // wobbles by a pixel or two must still be a click.
+        if (!moved) {
+            if (Math.abs(dx) < DRAG_THRESHOLD &&
+                Math.abs(dy) < DRAG_THRESHOLD) {
+                return;
+            }
+
+            moved = true;
+        }
+
+        writeValue(input, valueFor(dx, dy));
     };
 
     const onPointerUp = function (event) {
-        if (!grabbed) return;
+        if (activePointer !== event.pointerId) return;
 
-        grabbed = false;
+        activePointer = null;
         origin = null;
+
+        input.style.userSelect = '';
 
         try {
             input.releasePointerCapture?.(event.pointerId);
@@ -270,6 +331,11 @@ export const attachDrag = function (input, options = {}) {
     // Announce the wiring for styling. A bare attribute rather than a
     // `data-` one, because the README rules those out.
     input.setAttribute('draggable-value', '');
+
+    // Without this a drag on a touch device scrolls the page instead of
+    // moving the value. There is no attribute that expresses it, so it
+    // is the one piece of inline style the wiring sets.
+    input.style.touchAction = 'none';
 
     return {
         input,

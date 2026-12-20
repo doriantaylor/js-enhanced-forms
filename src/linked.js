@@ -28,6 +28,15 @@
  */
 
 /**
+ * The linkages in force, keyed by their lower control.
+ *
+ * Only so that re-linking a pair can detach what was there before;
+ * nothing else reads it. A WeakMap, because a link must not keep its
+ * controls alive after the page has dropped them.
+ */
+const LINKS = new WeakMap();
+
+/**
  * Thrown when a linked pair cannot be satisfied at all.
  *
  * A distinct class because it is a configuration error, not a runtime
@@ -163,10 +172,21 @@ export const deriveBounds = function (lo, hi, step) {
     // hi must always be at least one step above lo's floor.
     const hiFloor = loMin + step;
 
-    writeBound(hi, 'min', hiFloor);
+    // Derived bounds *widen* an author's declaration, never replace it.
+    // The range says what is derivable; the author narrows it by hand.
+    // Overwriting would silently undo that hand-narrowing, which the
+    // README describes as intended and normal.
+    const existingHiMin = readBound(hi, 'min');
+
+    writeBound(hi, 'min',
+        existingHiMin === null ? hiFloor : Math.max(existingHiMin, hiFloor));
 
     if (hiMax !== null) {
-        writeBound(lo, 'max', hiMax - step);
+        const loCeiling = hiMax - step;
+        const existingLoMax = readBound(lo, 'max');
+
+        writeBound(lo, 'max', existingLoMax === null ?
+            loCeiling : Math.min(existingLoMax, loCeiling));
     }
 
     // Infeasible: the floor we just derived sits above the ceiling.
@@ -215,6 +235,13 @@ export const deriveBounds = function (lo, hi, step) {
 export const push = function (pair, moved) {
     const { lo, hi, step } = pair;
 
+    if (moved !== 'lo' && moved !== 'hi') {
+        throw new TypeError(
+            'push() needs to know which control moved, got ' +
+            JSON.stringify(moved)
+        );
+    }
+
     let loValue = Number(lo.value);
     let hiValue = Number(hi.value);
 
@@ -222,67 +249,64 @@ export const push = function (pair, moved) {
         throw new TypeError('Linked controls need numeric values');
     }
 
-    let pushed = false;
+    const loMin = readBound(lo, 'min');
+    const loMax = readBound(lo, 'max');
+    const hiMin = readBound(hi, 'min');
+    const hiMax = readBound(hi, 'max');
 
+    // Resolve to a pair that satisfies hi - lo >= step, preferring to
+    // move the control the user did *not* touch. Both values are
+    // computed before either is written, so the invariant holds at
+    // every intermediate state a listener could observe — a push that
+    // wrote lo, then discovered hi could not follow, would expose a
+    // momentary inverted pair to every other `change` listener.
     if (moved === 'lo') {
-        // The gap must stay at least one step. Only when the user has
-        // narrowed it below that does hi get pushed.
+        // Widening is free, so hi only moves if the gap has closed.
         if (hiValue - loValue < step) {
             const target = loValue + step;
-            const hiMax = readBound(hi, 'max');
 
             if (hiMax !== null && target > hiMax) {
-                // No room above: clamp instead of pushing, which moves
-                // lo back down to the highest value that still leaves
-                // room for one step below hi's ceiling.
+                // Nowhere to push hi: clamp hi at its ceiling and pull
+                // lo back down to leave one step below it.
+                hiValue = hiMax;
                 loValue = hiMax - step;
-
-                const loMin = readBound(lo, 'min');
-
-                if (loMin !== null && loValue < loMin) loValue = loMin;
-
-                setValue(lo, loValue);
             }
             else {
                 hiValue = target;
-                setValue(hi, target);
             }
-
-            pushed = true;
         }
     }
-    else if (moved === 'hi') {
-        if (hiValue - loValue < step) {
-            const target = hiValue - step;
-            const loMin = readBound(lo, 'min');
+    else if (hiValue - loValue < step) {
+        const target = hiValue - step;
 
-            if (loMin !== null && target < loMin) {
-                // No room below: clamp hi up to one step above lo's
-                // floor, which is the lowest feasible hi.
-                hiValue = loMin + step;
-
-                const hiMax = readBound(hi, 'max');
-
-                if (hiMax !== null && hiValue > hiMax) hiValue = hiMax;
-
-                setValue(hi, hiValue);
-            }
-            else {
-                loValue = target;
-                setValue(lo, target);
-            }
-
-            pushed = true;
+        if (loMin !== null && target < loMin) {
+            // Nowhere to pull lo: clamp lo at its floor and push hi up
+            // to leave one step above it.
+            loValue = loMin;
+            hiValue = loMin + step;
+        }
+        else {
+            loValue = target;
         }
     }
-    else {
-        throw new TypeError(
-            'push() needs to know which control moved, got ' +
-            JSON.stringify(moved)
-        );
-    }
 
-    return { lo: Number(lo.value), hi: Number(hi.value), pushed };
+    // The moved control's own bounds win over the gap, because a value
+    // outside them is not a value the browser will accept at all.
+    if (loMin !== null && loValue < loMin) loValue = loMin;
+    if (loMax !== null && loValue > loMax) loValue = loMax;
+    if (hiMin !== null && hiValue < hiMin) hiValue = hiMin;
+    if (hiMax !== null && hiValue > hiMax) hiValue = hiMax;
+
+    const before = { lo: Number(lo.value), hi: Number(hi.value) };
+    const changed = setValue(lo, loValue);
+    const pushed = setValue(hi, hiValue) || changed;
+
+    return {
+        lo: Number(lo.value),
+        hi: Number(hi.value),
+        pushed: pushed || Number(lo.value) !== before.lo ||
+            Number(hi.value) !== before.hi
+    };
 };
 
 /**
@@ -319,6 +343,15 @@ export const linkControls = function (lo, hi, options = {}) {
 
     deriveBounds(lo, hi, step);
 
+    // Linking the same pair twice replaces the previous linkage rather
+    // than stacking a second set of handlers on top of it. Without this,
+    // one edit pushes twice: the values still converge, because the
+    // push is idempotent, but every listener downstream sees two or
+    // three intermediate `change` events for one edit.
+    const previous = LINKS.get(lo);
+
+    if (previous) previous.detach();
+
     const pair = { lo, hi, step };
 
     const onLo = function () { push(pair, 'lo'); };
@@ -327,7 +360,7 @@ export const linkControls = function (lo, hi, options = {}) {
     lo.addEventListener('change', onLo);
     hi.addEventListener('change', onHi);
 
-    return {
+    const handle = {
         lo,
         hi,
         step,
@@ -335,6 +368,12 @@ export const linkControls = function (lo, hi, options = {}) {
         detach () {
             lo.removeEventListener('change', onLo);
             hi.removeEventListener('change', onHi);
+
+            if (LINKS.get(lo) === handle) LINKS.delete(lo);
         }
     };
+
+    LINKS.set(lo, handle);
+
+    return handle;
 };

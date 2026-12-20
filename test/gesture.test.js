@@ -164,4 +164,32 @@ test('a change guard exists for the renderer', () => {
     assert.equal(parametersChanged(params, { alpha: 2, beta: 2 }), false);
     assert.equal(parametersChanged(params, { alpha: 2, beta: 2.001 }), true);
     assert.equal(parametersChanged(params, null), true);
+
+    // Every key counts, not just the shape parameters. The renderer's
+    // state includes the support width, and a guard that only compared
+    // alpha/beta would report "unchanged" for a change of n -- leaving
+    // the picture stale after exactly the edit that should redraw it.
+    assert.equal(parametersChanged({ alpha: 2, beta: 2, n: 10 },
+        { alpha: 2, beta: 2, n: 20 }), true);
+    assert.equal(parametersChanged({ alpha: 2, beta: 2, n: 10 },
+        { alpha: 2, beta: 2, n: 10 }), false);
+    assert.equal(parametersChanged({ alpha: 2, beta: 2 },
+        { alpha: 2, beta: 2, n: 10 }), true, 'a missing key is a change');
+});
+
+test('impossible limits are refused rather than silently violated', () => {
+    // A scale of zero or less is a configuration error, not a reversal.
+    assert.throws(() => applyGesture({ alpha: 2, beta: 2 }, { xScale: -200 }),
+        TypeError);
+    assert.throws(() => applyGesture({ alpha: 2, beta: 2 }, { yScale: -25 }),
+        TypeError);
+
+    // Floors that sum to zero leave nu unbounded below, so the inverse
+    // would divide into nonsense.
+    assert.throws(() => applyGesture({ alpha: 2, beta: 2, dy: 1e6 },
+        {}, { alphaFloor: 0, betaFloor: 0 }), TypeError);
+
+    // Floors the current nu cannot accommodate: the mean bounds cross.
+    assert.throws(() => applyGesture({ alpha: 2, beta: 2 },
+        {}, { alphaFloor: 10, betaFloor: 0.01 }), RangeError);
 });

@@ -26,7 +26,8 @@ export { sample, toPoints, scaleFor, formatPoints, renderPoints,
     normalisationFloor } from './render.js';
 
 export { attachDrag, quantise, writeValue, isDraggable,
-    DEFAULT_PIXELS_PER_STEP, DRAGGABLE_SELECTOR } from './drag.js';
+    DEFAULT_PIXELS_PER_STEP, DRAGGABLE_SELECTOR, DRAG_THRESHOLD }
+    from './drag.js';
 
 export { linkControls, push, reconcileStep, deriveBounds,
     InfeasibleLinkError } from './linked.js';

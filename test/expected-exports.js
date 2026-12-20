@@ -7,6 +7,7 @@
 export const EXPECTED_EXPORTS = [
     'DEFAULT_PIXELS_PER_STEP',
     'DRAGGABLE_SELECTOR',
+    'DRAG_THRESHOLD',
     'FIELD_SELECTOR',
     'FormElement',
     'GESTURE_LIMITS',

@@ -219,6 +219,85 @@ test('an unsatisfiable pair fails loudly at attach time', async ({ page }) => {
     expect(outcome.message).toContain('No value can satisfy both');
 });
 
+test('re-linking does not stack a second set of handlers', async ({ page }) => {
+    await go(page);
+
+    const outcome = await page.evaluate(function () {
+        const lo = document.getElementById('lo');
+        const hi = document.getElementById('hi');
+
+        window.forms.linkControls(lo, hi);
+        window.forms.linkControls(lo, hi);
+
+        // Count the handler effects rather than the resulting values:
+        // duplicate handlers converge to the same answer, so a value
+        // assertion cannot see them.
+        window.__changes = 0;
+
+        lo.value = '25';
+        lo.dispatchEvent(new Event('change', { bubbles: true }));
+
+        return { changes: window.__changes, pair: window.__pair() };
+    });
+
+    // The fixture starts at (20, 24), so raising lo to 25 inverts the
+    // pair and hi is pushed up to 26. That is two changes: the user's,
+    // and the one the push dispatches when it writes through hi. A
+    // stacked handler would push twice and emit a third.
+    expect(outcome.changes).toBe(2);
+    expect(outcome.pair).toEqual({ lo: 25, hi: 26 });
+});
+
+test('derived bounds widen an author declaration rather than replacing it', async ({ page }) => {
+    await go(page);
+
+    const bounds = await page.evaluate(function () {
+        const lo = document.getElementById('lo');
+        const hi = document.getElementById('hi');
+
+        // The author has narrowed beyond what the minima imply, which
+        // the README says is the normal thing to do.
+        hi.setAttribute('min', '5');
+        lo.setAttribute('max', '50');
+        hi.setAttribute('max', '100');
+
+        window.forms.linkControls(lo, hi);
+
+        return {
+            hiMin: hi.getAttribute('min'),
+            loMax: lo.getAttribute('max')
+        };
+    });
+
+    // The derived floor is 2, so the author's 5 survives. The derived
+    // ceiling is 99, so the author's 50 survives.
+    expect(bounds.hiMin).toBe('5');
+    expect(bounds.loMax).toBe('50');
+});
+
+test('push() leaves the pair feasible even when both ends are bounded', async ({ page }) => {
+    await go(page);
+
+    const outcome = await page.evaluate(function () {
+        const lo = document.getElementById('lo');
+        const hi = document.getElementById('hi');
+
+        lo.setAttribute('max', '25');
+        hi.setAttribute('max', '26');
+        lo.value = '20';
+        hi.value = '24';
+
+        const pair = { lo, hi, step: 1 };
+
+        const result = window.forms.push(pair, "lo");
+
+        return { result, gap: Number(hi.value) - Number(lo.value) };
+    });
+
+    // A push that cannot push hi must not leave an inverted pair behind.
+    expect(outcome.gap).toBeGreaterThanOrEqual(1);
+});
+
 test('the link is idempotent', async ({ page }) => {
     await go(page);
 
