@@ -26,7 +26,6 @@ as well as a constraint and partial application:
 <#beta-binomial-shifted-cdf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
-  tfo:range xsd:decimal ;
   tfo:implementation <#shiftedBBNCDF> .
 
 # Displayed in the widget: the unshifted PMF over 0..n where n = hi - lo.
@@ -35,7 +34,6 @@ as well as a constraint and partial application:
 <#beta-binomial-pmf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-hi>, <#sbbn-lo> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-hi> <#sbbn-lo> ) ;
-  tfo:range xsd:decimal ;
   tfo:implementation <#BBNPMF> .
 
 # Pointer deltas -> (alpha, beta). Unlike the two above, its output is a
