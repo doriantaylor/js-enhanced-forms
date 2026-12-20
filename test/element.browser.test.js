@@ -133,3 +133,34 @@ test('attach rejects a form without a graph loudly', async ({ page }) => {
     expect(failure.name).toBe('TypeError');
     expect(failure.message).toContain('graph');
 });
+
+test('the element is a form-associated custom element', async ({ page }) => {
+    await go(page);
+
+    const out = await page.evaluate(function () {
+        const element = document.getElementById('standby');
+        const form = document.getElementById('the-form');
+
+        // Association is a static declaration on the class, which is
+        // what makes ElementInternals.form report anything at all.
+        const declared = element.constructor.formAssociated === true;
+
+        // Outside any form originally: no association.
+        const outside = element.form;
+
+        form.appendChild(element);
+
+        // Once inside a form, the internals path reports it.
+        return {
+            declared,
+            outside,
+            inside: element.form === form,
+            isFormElement: element instanceof window.forms.FormElement
+        };
+    });
+
+    expect(out.declared).toBe(true);
+    expect(out.isFormElement).toBe(true);
+    expect(out.outside).toBeNull();
+    expect(out.inside).toBe(true);
+});
