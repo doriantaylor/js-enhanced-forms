@@ -8,7 +8,6 @@
  */
 
 import { RDfaElement } from '@methodandstructure/rdfa-utils';
-import { expandFields } from './fields.js';
 
 /**
  * Thrown when `setup()` runs on an element whose form has no graph.
@@ -94,9 +93,9 @@ export class FormElement extends RDfaElement {
      * @returns {?object} The rdflib store, or null when none is set.
      */
     get graph () {
-        const form = this.form;
+        const owningForm = this.form;
 
-        return (form && form.graph) || null;
+        return (owningForm && owningForm.graph) || null;
     }
 
     /**

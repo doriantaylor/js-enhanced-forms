@@ -36,7 +36,7 @@
         "build:deps": "pnpm --dir ../js-rdfa-utils build",
         "build": "pnpm build:deps && esbuild src/index.js --bundle --format=esm --outfile=dist/enhanced-forms.js",
         "build:minify": "esbuild src/index.js --bundle --format=esm --minify --outfile=dist/enhanced-forms.min.js",
-        "test:unit": "node --test test/fields.test.js test/rdf-kv.test.js test/exports.test.js",
+        "test:unit": "node --test test/fields.test.js test/rdf-kv.test.js test/exports.test.js test/gesture.test.js test/render.test.js",
         "test": "pnpm build && playwright test && pnpm test:unit",
         "build:docs": "jsdoc -c jsdoc.json",
         "lint": "eslint src test",

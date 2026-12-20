@@ -49,11 +49,13 @@ as well as a constraint and partial application:
   tfo:implementation <#BBNPMF> .
 
 # Pointer deltas -> (alpha, beta). Unlike the two above, its output is a
-# parameter setting rather than a probability, and its tuning parameters
-# (x-scale, y-scale) are what the 2019 simulator hardcoded as /200, /25.
+# parameter setting rather than a probability. Its tuning parameters are
+# NOT here: they are declared on the widget below, because the tuning
+# depends on the widget's rendered size, which is a widget concern and
+# not a property of the function.
 <#sparkline-parameters> a tfo:Function ;
-  tfo:parameter <#bn-alpha>, <#bn-beta>, <#gx-scale>, <#gy-scale> ;
-  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#gx-scale> <#gy-scale> ) ;
+  tfo:parameter <#bn-alpha>, <#bn-beta> ;
+  tfo:parameter-list ( <#bn-alpha> <#bn-beta> ) ;
   tfo:implementation <#pointerToParameters> .
 
 # The widget: what to display, what to send downstream, how to turn
@@ -64,7 +66,8 @@ as well as a constraint and partial application:
   ui:emits <#beta-binomial-shifted-cdf> ;
   ui:gesture <#sparkline-parameters> ;
   ui:edits <#bn-alpha>, <#bn-beta> ;
-  ui:narrows <#bn-alpha>, <#bn-beta> .
+  ui:narrows <#bn-alpha>, <#bn-beta> ;
+  tfo:parameter <#gx-scale>, <#gy-scale> .
 
 # The widget keeps both shape parameters at or above 1. This is the
 # bathtub narrowing above, bound to the parameters it applies to; the
@@ -448,13 +451,23 @@ work:
   sample per column.
 - **Normalise**: so the tallest bar fills the height. Note that the
   2019 code's `2 / (n + 1)` is *not* a normaliser — it is a floor
-  (`var dmax = 2 / (p.n + 1)`, then `if (max < dmax) max = dmax`),
-  which only prevents the scale collapsing for a very flat
-  distribution. Checked numerically: with `n = 10`, `alpha = 4`,
-  `beta = 3`, the peak PMF is 0.157 against a floor of 0.182, so bars
-  render at about 0.87 of a 20-unit box — roughly 4% of the height.
-  The scale wants to be an actual normaliser, peak-to-height, with the
-  floor retained only as a guard against a flat distribution.
+  (`var dmax = 2 / (p.n + 1)`, then `if (max < dmax) max = dmax`).
+  What it means as a floor is worth stating exactly: a uniform
+  distribution over `n + 1` bins peaks at `1 / (n + 1)`, so a
+  threshold of twice that means a distribution needs a peak of at
+  least twice uniform before it fills the box, and a uniform one
+  renders at half height. That is a useful guard — scaling noise to
+  full height would show structure that is not there.
+  The scale is an actual normaliser, peak-to-height, with the floor
+  retained only in that guard role. Checked numerically: with
+  `n = 10` (so 11 bins) and `alpha = 4`, `beta = 3`, the peak PMF is
+  0.157 against a floor of 0.182, so the bars render at about 0.86 of
+  the box. That is the guard biting, not a failure — a modestly peaked
+  distribution sits below the guard and is compressed by design. An
+  earlier draft of this paragraph called the result "roughly 4% of the
+  height", which was an arithmetic error: the 2019 code's bug was that
+  it never applied the peak, not that the guard compressed things to
+  nothing.
 - **Map to coordinates**: domain to X, probability to Y, flipped because
   SVG's Y grows downward.
 - **Emit the step pairs**: two points per value at the same height for
@@ -481,12 +494,34 @@ directly.
 ```
 nu = alpha + beta          // concentration
 mu = alpha / nu            // mean
-mu += delta.x / 200        // drag right moves the mass
-nu -= delta.y / 25         // drag up tightens it
-mu  = clamp(mu, 0.01, 0.99)
+mu += dx / 200             // drag right moves the mass
+nu -= dy / 25              // drag up tightens it
+mu  = clamp(mu, alphaFloor/nu, 1 - betaFloor/nu)
 alpha = mu * nu, beta = (1 - mu) * nu
-alpha = max(alpha, 1), beta = max(beta, 1)
 ```
+
+Note the order of the last two steps, which is not the 2019 order. The
+2019 code clamped `mu` into `[0.01, 0.99]`, inverted, and then clamped
+`alpha` and `beta` up to 1 *afterwards* — and that is a defect, not just
+a redundant guard. Clamping `beta` up to 1 while leaving `nu` alone hands
+the mass the clamp removed to `alpha`, so the concentration rises without
+the pointer having moved vertically. Measured, from `alpha = beta = 2`
+with `dy = 0`: `dx = 20` leaves `nu` at 4.00 as it should, but `dx = 60`
+gives 3.2 + 1.0 and `nu = 4.20`. Ten percent of concentration from a
+purely horizontal drag.
+
+Returning parameters instead of mutating the widget removes the *other*
+2019 amplifier of this — the read-back of 2-decimal-rounded values on
+every event — but it does not remove the clamp leak, because the leak
+happens inside one invocation. The fix is to bind `mu` instead: the
+shape floors become bounds on `mu` at the current `nu`, computed *before*
+the inverse, so `nu` is exactly what the Y axis asked for and both
+parameters come out at or above 1 by construction. `nu` also has a floor
+of `alphaFloor + betaFloor`, below which the two bounds cannot both be
+satisfied.
+
+The tuning constants `/200` and `/25` are the 2019 values, used as
+defaults and overridden from the widget.
 
 Three things follow, and they shape the function's contract:
 
@@ -495,6 +530,12 @@ Three things follow, and they shape the function's contract:
   the transform back. Location on X and scale on Y is the natural
   mapping for a two-parameter family, and it is what makes the gesture
   feel like the plot itself is moving.
+- **The offsets are affine, not proportional.** `mu = mu0 + dx/xScale`
+  and `nu = nu0 - dy/yScale` exactly. The author's recollection that the
+  parametrization is "proportional to the pointer coordinates" is right
+  up to an additive constant, and that constant is the whole difference:
+  proportional would mean the drag jumped to wherever the pointer was,
+  whereas affine means it starts from wherever the value already is.
 - **The clamps are presentation constraints, not domain constraints.**
   This is a correction worth stating plainly, because it is easy to get
   backwards. The beta-binomial is perfectly well defined for any
@@ -553,12 +594,17 @@ consequence: no new vocabulary is required for tuning, only the
 discipline to declare `x-scale` and `y-scale` as parameters rather than
 constants.
 
-**What is not yet decided.** Whether tuning hangs off the gesture
-function itself, or off the widget (since it depends on rendered size,
-which is a widget concern rather than a function one). The honest
-answer is probably the widget, or a pair — but that is a design
-question for when `ml-sparkline` is actually built, and recorded rather
-than guessed at here.
+**Decided: on the widget.** Tuning hangs off the `ui:Widget`, not off
+the gesture function, because the scale factors exist to make the
+gesture feel right at a given rendered size, and rendered geometry is
+already a widget concern. The gesture function stays a pure function of
+the parameter vector plus an offset plus a tuning input; the widget
+supplies the tuning. Concretely, `<#gx-scale>` and `<#gy-scale>` are
+asserted on `<#dwell-time-sparkline>` alongside `ui:displays` and
+`ui:emits`, and the element reads them from its own attributes
+(`x-scale`, `y-scale`) until `ui:` grows a term for them — which it
+should, once a second element shows whether the tuning is really a
+pair of parameters or a single geometry-derived object.
 
 ## Why this needs three functions and a widget class
 
@@ -734,6 +780,27 @@ and `hi` and a shared `step`:
 - Widening is free: raising `hi` leaves `lo` alone, and vice versa.
 - Narrowing stops at `step`. Below that, the other input is pushed along
   with it, until a bound is reached — at which point the edit clamps.
+
+**Decided: clamp, not reject.** When a push is blocked by a bound, the
+edit lands at the nearest feasible value and the bound wins silently. The
+argument is not that silence is a virtue but that the alternative fights
+the input: `change` has already fired, so rejecting means a second write
+that every listener sees as another value change, and under a pointer drag
+— which emits many `change` events — the value would spring back mid-drag
+rather than at the end. Native `<input>` already clamps against `min` and
+`max`, so the behaviour is the one the platform has trained users to
+expect.
+
+Worked against the dwell case (`lo=20`, `hi=24`, `step=1`, `lo.min=1`):
+
+| action | result | gap | behaviour |
+|---|---|---|---|
+| `hi → 30` | 20, 30 | 10 | widening — `lo` stays put |
+| `lo → 29` | 29, 30 | 1 | at exactly `step`, no push |
+| `lo → 30` | 30, 31 | 1 | gap was `step`, so `hi` is pushed |
+| `hi → 23` | 20, 23 | 3 | narrowing above `step`, `lo` stays put |
+| `hi → 19` | 18, 19 | 1 | `hi` decreases, pulls `lo` down |
+| `hi → 1` | 1, 2 | 1 | both clamp at the floor |
 
 Note the derived floor is weaker than what a page will usually want: the
 declared ranges are `xsd:nonNegativeInteger` and `xsd:positiveInteger`, so

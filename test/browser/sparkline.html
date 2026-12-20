@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"
+      prefix="tfo: http://vocab.methodandstructure.com/transformation#
+              xsd: http://www.w3.org/2001/XMLSchema#
+              ui: https://vocab.methodandstructure.com/stochastic#">
+<head>
+<meta charset="utf-8">
+<title>sparkline fixture</title>
+</head>
+<body>
+<!--
+    The dwell-time case, with the widget described in RDFa rather than
+    in JavaScript.
+
+    Prefixes are declared on `<html>`, because RDFa prefix scope is the
+    subtree of the declaring element: a declaration on one sibling is
+    invisible to the other. The `ui:` prefix is bound to `stochastic#`,
+    the provisional home the README names, so the element's `UI`
+    constant and this fixture agree. That namespace is a placeholder
+    rather than a minted vocabulary, which is why the element reads the
+    *resolved* URI rather than assuming one.
+-->
+<div id="definitions" about="#dwell-time" typeof="tfo:Partial">
+  <meta property="#sbbn-lo" datatype="xsd:integer" content="10">
+  <meta property="#sbbn-hi" datatype="xsd:integer" content="20">
+  <meta property="#bn-alpha" datatype="xsd:decimal" content="2.0">
+  <meta property="#bn-beta" datatype="xsd:decimal" content="2.0">
+</div>
+
+<!--
+    The widget itself. `ui:displays`, `ui:gesture` and `ui:edits` are
+    asserted here, and the element resolves them out of the extracted
+    graph. The function IRIs are absolute, so the registry lookup needs
+    no base to resolve them.
+-->
+<span id="widget-def" about="#dwell-time-sparkline" typeof="ui:Widget">
+  <meta property="ui:displays"
+        content="https://example.com/forms#sparklinePMF">
+  <meta property="ui:gesture"
+        content="https://example.com/forms#sparklineGesture">
+  <meta property="ui:edits"
+        content="https://example.com/forms#bn-alpha">
+  <meta property="ui:edits"
+        content="https://example.com/forms#bn-beta">
+</span>
+
+<form id="spark-form">
+  <p>The state will remain on between
+    <input type="number" id="in-lo" property="#sbbn-lo"
+           datatype="xsd:integer" value="10"> and
+    <input type="number" id="in-hi" property="#sbbn-hi"
+           datatype="xsd:integer" value="20"> weeks.</p>
+
+  <ml-sparkline id="spark" about="#dwell-time-sparkline"
+                lo="10" hi="20" x-scale="200" y-scale="25"
+                shape-parameters="bn-alpha bn-beta">
+    <input type="number" id="in-alpha" property="#bn-alpha"
+           datatype="xsd:decimal" step="0.01" min="1" value="2.0">
+    <input type="number" id="in-beta" property="#bn-beta"
+           datatype="xsd:decimal" step="0.01" min="1" value="2.0">
+  </ml-sparkline>
+</form>
+
+<!--
+    A second instance whose displayed function is unregistered, to
+    prove the element does not depend on any particular distribution
+    being present.
+-->
+<form id="bare-form">
+  <ml-sparkline id="bare" about="#unregistered-widget"
+                n="6">
+    <input type="number" id="bare-alpha" property="#bn-alpha" value="2.0">
+  </ml-sparkline>
+</form>
+
+<script type="module" src="/test/browser/sparkline-init.js"></script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>interaction fixture</title>
+</head>
+<body>
+<!--
+    The dwell-time case from the README's linked-control table, as
+    markup: lo=20, hi=24, step=1, lo.min=1.
+
+    `hi.min` and `lo.max` are deliberately absent, because they are
+    *derived* — `hi.min = lo.min + step` and `lo.max = hi.max - step` —
+    and deriving them is part of what the tests assert. An author who
+    writes them by hand is narrowing beyond what the ranges imply,
+    which is allowed, but it is not what this fixture is checking.
+-->
+<form id="linked-form">
+  <input type="number" id="lo" property="#sbbn-lo" datatype="xsd:integer"
+         value="20" min="1" step="1">
+  <input type="number" id="hi" property="#sbbn-hi" datatype="xsd:integer"
+         value="24" step="1">
+</form>
+
+<!--
+    A pointer-enabled control with no graph configuration at all: the
+    default gesture is 1:1 in steps, and its configuration legitimately
+    lives on the input.
+-->
+<form id="drag-form">
+  <input type="number" id="drag" value="10" min="0" max="100" step="1">
+  <input type="number" id="drag-fine" value="1.0" min="0" max="2" step="0.1">
+</form>
+
+<!--
+    A pair whose steps disagree, which is an error rather than
+    something to guess about.
+-->
+<form id="bad-step-form">
+  <input type="number" id="bad-lo" value="1" step="1">
+  <input type="number" id="bad-hi" value="5" step="2">
+</form>
+
+<!--
+    A pair that cannot be satisfied: hi.max is below lo.min + step.
+-->
+<form id="infeasible-form">
+  <input type="number" id="inf-lo" value="5" min="5" step="1">
+  <input type="number" id="inf-hi" value="6" max="5" step="1">
+</form>
+
+<script type="module" src="/test/browser/interaction-init.js"></script>
+</body>
+</html>

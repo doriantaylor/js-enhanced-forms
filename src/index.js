@@ -15,7 +15,21 @@ export { expandFields, buildNameExpression, fieldSpec, datatypeOf,
 
 export { FormElement, NoFormGraphError } from './element.js';
 
+export { SparklineElement, SPARKLINE_PARAMETERS } from './sparkline.js';
+
 export { processForm } from './process.js';
+
+export { applyGesture, toMuNu, toAlphaBeta, roundParameters,
+    parametersChanged, GESTURE_LIMITS, GESTURE_TUNING } from './gesture.js';
+
+export { sample, toPoints, scaleFor, formatPoints, renderPoints,
+    normalisationFloor } from './render.js';
+
+export { attachDrag, quantise, writeValue, isDraggable,
+    DEFAULT_PIXELS_PER_STEP, DRAGGABLE_SELECTOR } from './drag.js';
+
+export { linkControls, push, reconcileStep, deriveBounds,
+    InfeasibleLinkError } from './linked.js';
 
 export { register, lookup, has, registered, clearRegistry, resolveIRI,
     ImplementationNotFoundError } from './registry.js';
