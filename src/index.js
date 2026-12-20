@@ -17,6 +17,9 @@ export { FormElement, NoFormGraphError } from './element.js';
 
 export { processForm } from './process.js';
 
+export { register, lookup, has, registered, clearRegistry, resolveIRI,
+    ImplementationNotFoundError } from './registry.js';
+
 // Convenience re-exports: a page loading this one artifact should not
 // have to reach for rdfa-utils or rdf-kv separately.
 export { extract, subjectOf, RDfaElement } from '@methodandstructure/rdfa-utils';
