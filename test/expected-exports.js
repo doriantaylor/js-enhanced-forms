@@ -7,25 +7,32 @@
 export const EXPECTED_EXPORTS = [
     'FIELD_SELECTOR',
     'FormElement',
+    'ImplementationNotFoundError',
     'KV',
     'NoFormGraphError',
     'RDfaElement',
     'REPLACE_OPERATOR',
     'attach',
     'buildNameExpression',
+    'clearRegistry',
     'datatypeOf',
     'expandFields',
     'extract',
     'fieldSpec',
     'formPrefixes',
     'formatValue',
+    'has',
     'inCollection',
+    'lookup',
     'processForm',
+    'register',
+    'registered',
     'renderTerm',
+    'resolveIRI',
     'resolveTerm',
     'seedValue',
     'setFieldValue',
-    'subjectOf'
+    'subjectOf',
 ];
 
 export default EXPECTED_EXPORTS;
