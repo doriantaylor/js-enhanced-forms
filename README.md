@@ -53,20 +53,49 @@ as well as a constraint and partial application:
   ui:displays <#beta-binomial-pmf> ;
   ui:emits <#beta-binomial-shifted-cdf> ;
   ui:gesture <#sparkline-parameters> ;
-  ui:edits <#bn-alpha>, <#bn-beta> .
+  ui:edits <#bn-alpha>, <#bn-beta> ;
+  ui:narrows <#bn-alpha>, <#bn-beta> .
 
+# The widget keeps both shape parameters at or above 1. This is the
+# bathtub narrowing above, bound to the parameters it applies to; the
+# canonical ranges on those parameters are untouched, so the same
+# parameters remain valid for any other consumer.
+<#bathtub-avoidance> a sh:NodeShape ;
+  sh:targetNode <#dwell-time> ;
+  sh:property [
+    sh:path <#bn-alpha> ;
+    sh:datatype <#gte-1> ;
+    sh:message "alpha is held at or above 1 to avoid a bathtub shape."@en
+  ], [
+    sh:path <#bn-beta> ;
+    sh:datatype <#gte-1> ;
+    sh:message "beta is held at or above 1 to avoid a bathtub shape."@en
+  ] .
+
+# The canonical beta-binomial takes any positive shape parameters.
+<#positive> a rdfs:Datatype ;
+  owl:equivalentClass [
+    a owl:DatatypeRestriction ;
+    owl:onDatatype xsd:decimal ;
+    owl:withRestrictions ([ xsd:minExclusive "0.0"^^xsd:decimal ])
+  ] .
+
+<#bn-alpha> a tfo:Parameter ;
+  rdfs:range <#positive> .
+
+<#bn-beta> a tfo:Parameter ;
+  rdfs:range <#positive> .
+
+# Presentation narrowing: below 1 the distribution is a bathtub, mass
+# piled at both ends with little between, which reads badly as a
+# sparkline. That is a property of the widget, not of the function, so
+# it is carried by the widget and not by the parameter range.
 <#gte-1> a rdfs:Datatype ;
   owl:equivalentClass [
     a owl:DatatypeRestriction ;
     owl:onDatatype xsd:decimal ;
     owl:withRestrictions ([ xsd:minInclusive "1.0"^^xsd:decimal ])
   ] .
-
-<#bn-alpha> a tfo:Parameter ;
-  rdfs:range <#gte-1> .
-
-<#bn-beta> a tfo:Parameter ;
-  rdfs:range <#gte-1> .
 
 <#sbbn-lo> a tfo:Parameter ;
   rdfs:range xsd:nonNegativeInteger .
@@ -122,7 +151,16 @@ as well as a constraint and partial application:
 > into parameters. TFO describes computation, so it has no room for
 > "which of these does the UI show?" The relations will be defined
 > properly once a second element shows which parts are shared; for now
-> they are four properties and a class.
+> they are a class and five properties.
+>
+> `ui:narrows` deserves a word, because it is the one that is not about
+> functions at all. It records that a widget restricts a parameter
+> *further* than the canonical range — here, holding `alpha` and `beta`
+> at or above 1 so the distribution does not take a bathtub shape. The
+> parameter itself stays positive-valued, which is what the
+> beta-binomial is actually defined on, so another consumer of the same
+> parameter is unaffected. Keeping the narrowing on the widget is what
+> makes that possible.
 >
 > **No `tfo:accepts`/`tfo:returns`.** Those describe content types
 > crossing a `QUERY` request, which is not what an in-process function
@@ -279,12 +317,17 @@ Three things follow, and they shape the function's contract:
   the transform back. Location on X and scale on Y is the natural
   mapping for a two-parameter family, and it is what makes the gesture
   feel like the plot itself is moving.
-- **The clamps are domain constraints, not cosmetics.** `alpha >= 1`
-  because a beta parameter below 1 inverts the distribution and makes
-  the integral slow; the `mu` bounds keep it off degenerate endpoints.
-  These are the *same* constraints the SHACL shape states, so they
-  should be derived rather than duplicated — otherwise the shape and
-  the gesture can drift apart.
+- **The clamps are presentation constraints, not domain constraints.**
+  This is a correction worth stating plainly, because it is easy to get
+  backwards. The beta-binomial is perfectly well defined for any
+  positive `alpha` and `beta`; below 1 it is not invalid, it is a
+  bathtub — mass piled at both ends with little between — which reads
+  badly as a sparkline. So `alpha >= 1` belongs to the *widget*, and
+  the canonical parameter range stays "positive". The `mu` bounds are
+  the same kind of thing: presentation, keeping the gesture away from
+  degenerate endpoints. Carrying these on the parameter instead would
+  wrongly forbid a perfectly good distribution to every other
+  consumer.
 - **Rendering is guarded on an actual parameter change**, so
   sub-precision movement does not trigger re-renders. With
   integration-based rendering that is the difference between smooth and
@@ -313,9 +356,9 @@ mistake:
 | | Clamps | Tuning |
 |---|---|---|
 | Example | `alpha >= 1`, `0.01 <= mu <= 0.99` | `x / 200`, `y / 25` |
-| Status | domain constraint | ergonomic preference |
-| Source of truth | the distribution's validity | how it should feel |
-| In the graph? | should be, so it cannot drift | should be, so it can vary |
+| Status | presentation constraint | ergonomic preference |
+| Belongs to | the widget | the widget (probably) |
+| In the graph? | yes, so it cannot drift | yes, so it can vary |
 
 **Why tuning belongs in the graph.** The scale factors depend on the
 family and on the widget's rendered size: a 100-unit-wide sparkline and
