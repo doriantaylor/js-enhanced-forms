@@ -48,39 +48,42 @@ export class NoFormGraphError extends Error {
  * }
  */
 export class FormElement extends RDfaElement {
+    /**
+     * Declare form association for every subclass.
+     *
+     * Without this, `attachInternals()` returns an object whose `form`
+     * is always null, and the whole internals path below would be
+     * dead machinery. With it, an instance associated with a form (by
+     * ancestry or by a `form=` attribute) reports that form, which is
+     * what the README's `setup()` contract wants to read.
+     */
+    static formAssociated = true;
+
     #internals;
 
     constructor () {
         super();
 
-        // Form association has to be declared at construction, before
-        // the element upgrades, or `this.form` never populates.
-        if (typeof this.attachInternals === 'function') {
-            this.#internals = this.attachInternals();
-        }
+        // attachInternals() may only be called once, and only in the
+        // constructor, before the element upgrades.
+        this.#internals = this.attachInternals?
+            this.attachInternals() : null;
     }
 
     /**
-     * The form this element is associated with, or the nearest
-     * ancestor form.
+     * The form this element is associated with, falling back to the
+     * nearest ancestor form.
      *
-     * Reading `ElementInternals.form` throws unless the element opted
-     * into form association, so the read is guarded rather than
-     * assumed; a subclass that does not want association still gets
-     * the ancestor-form fallback.
+     * A form-associated element that is not inside a form and carries
+     * no `form=` attribute has no association, so the fallback covers
+     * the case where a subclass opts out or the markup is unusual.
      *
      * @returns {?HTMLFormElement} The form, or null.
      */
     get form () {
-        if (this.#internals) {
-            try {
-                if (this.#internals.form) return this.#internals.form;
-            }
-            catch {
-                // Not a form-associated custom element; fall through
-                // to the ancestor search.
-            }
-        }
+        const associated = this.#internals && this.#internals.form;
+
+        if (associated) return associated;
 
         return this.closest ? this.closest('form') : null;
     }
