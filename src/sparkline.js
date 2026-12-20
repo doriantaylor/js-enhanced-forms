@@ -136,7 +136,11 @@ export class SparklineElement extends FormElement {
     #parameters = null;
     #lastRendered = null;
 
-    #grabbed = false;
+    // The pointer currently driving a drag, or null. Tracked by id
+    // rather than as a boolean so a second finger cannot hijack a drag
+    // in progress, and so a pointerup from another pointer cannot end
+    // it.
+    #pointerId = null;
     #origin = null;
     #originParameters = null;
 
@@ -272,6 +276,7 @@ export class SparklineElement extends FormElement {
         this.#edits = objectsOf(graph, widget, UI + 'edits');
 
         this.#findControls();
+        this.#listenForChanges();
         this.render();
     }
 
@@ -295,6 +300,13 @@ export class SparklineElement extends FormElement {
             wanted.set(shapes.local, uri);
         }
 
+        // The dwell window is not a parameter the widget *edits*, but
+        // the picture is a function of it, so its controls are looked
+        // up the same way — under their plain names.
+        for (const name of WINDOW_CONTROLS) {
+            if (!wanted.has(name)) wanted.set(name, name);
+        }
+
         // Controls may live inside the element or elsewhere in the
         // form: the README's example spreads them across paragraphs.
         const scopes = [this, this.form].filter(Boolean);
@@ -308,12 +320,33 @@ export class SparklineElement extends FormElement {
 
                 if (!property) continue;
 
-                const uri = wanted.get(property) ||
+                let uri = wanted.get(property) ||
                     wanted.get(termShapes(property).fragment);
+
+                // The window controls are matched on a name suffix
+                // rather than exactly: the vocabulary calls them
+                // `#sbbn-lo` and `#sbbn-hi` while the element thinks of
+                // them as `lo` and `hi`. Matching exactly would need the
+                // graph to name them, and the graph does not — the
+                // window is a plain pair of controls.
+                if (!uri) {
+                    const name = this.#nameOf(field);
+
+                    for (const windowName of WINDOW_CONTROLS) {
+                        if (name === windowName ||
+                            name.endsWith('-' + windowName)) {
+                            uri = windowName;
+                            break;
+                        }
+                    }
+                }
 
                 if (!uri) continue;
 
-                this.#controls.set(this.#nameOf(field), field);
+                this.#controls.set(
+                    WINDOW_CONTROLS.includes(uri) ? uri : this.#nameOf(field),
+                    field
+                );
             }
         }
     }
@@ -375,20 +408,22 @@ export class SparklineElement extends FormElement {
 
         if (!display || !this.#polygon) return false;
 
-        const parameters = this.parameters;
+        // What the picture is a function of: the shape parameters *and*
+        // the support width. The width is part of it because a linked
+        // edit to `lo`/`hi` changes `n` and must redraw — and because
+        // the guard is only sound if every input to the drawing is in
+        // the thing being compared.
+        const shape = this.shape;
+        const n = this.#supportWidth();
+        const state = { alpha: shape.alpha, beta: shape.beta, n };
 
         if (!options.force && this.#lastRendered &&
-            !parametersChanged(parameters, this.#lastRendered)) {
+            !parametersChanged(state, this.#lastRendered)) {
             return false;
         }
 
-        // The display function is sampled over the support its own
-        // parameters define. `n` is the width of the dwell-time window,
-        // which for the paradigm case is hi - lo.
-        const n = this.#supportWidth();
-
         const points = renderPoints(
-            (k) => display(k, this.shape, { n }),
+            (k) => display(k, shape, { n }),
             { kind: 'discrete', lo: 0, hi: n, width: 100, height: 20 }
         );
 
@@ -396,7 +431,7 @@ export class SparklineElement extends FormElement {
             this.#polygon.setAttribute('points', points);
         }
 
-        this.#lastRendered = parameters;
+        this.#lastRendered = state;
 
         return true;
     }
@@ -405,20 +440,22 @@ export class SparklineElement extends FormElement {
      * How many integer arguments the displayed function takes.
      *
      * For a dwell time this is `hi - lo`, so the same shape describes
-     * any window of that width. Falls back to a small constant when the
-     * widget has no `lo`/`hi` pair, which keeps the element usable for
-     * any other function.
+     * any window of that width.
+     *
+     * The window comes from the `lo`/`hi` *controls* when the widget
+     * edits them, and from the element's own attributes otherwise. The
+     * controls win because they are the single source of truth, and
+     * because a linked pair pushes them around: reading a static
+     * attribute would leave the picture stale after exactly the edit
+     * that changes the window.
      *
      * @returns {number} A non-negative integer width.
      */
     #supportWidth () {
-        const parameters = this.parameters;
-
-        // The dwell-window shape: hi - lo. Not read as the parameters
-        // themselves, because those are the *hazard's* parameters and
-        // the display is over the unshifted support.
-        const lo = Number(this.getAttribute('lo') ?? parameters.lo);
-        const hi = Number(this.getAttribute('hi') ?? parameters.hi);
+        // Not `this.parameters`: those are the *hazard's* parameters,
+        // and the display is over the unshifted support.
+        const lo = this.#windowBound('lo');
+        const hi = this.#windowBound('hi');
 
         if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
             return Math.floor(hi - lo);
@@ -434,6 +471,22 @@ export class SparklineElement extends FormElement {
     }
 
     /**
+     * One end of the dwell window.
+     *
+     * @param {string} name - `lo` or `hi`.
+     * @returns {number} The bound, or NaN when it is not known.
+     */
+    #windowBound (name) {
+        const control = this.#controls.get(name);
+
+        if (control) return Number(control.value);
+
+        const declared = this.getAttribute(name);
+
+        return declared === null ? NaN : Number(declared);
+    }
+
+    /**
      * Handle a pointer grab.
      *
      * The origin parameters are captured once, here, and every move
@@ -445,14 +498,21 @@ export class SparklineElement extends FormElement {
      * @param {PointerEvent} event - The pointer event.
      */
     #onPointerDown (event) {
-        if (event.button !== 0 || this.#grabbed) return;
+        if (event.button !== 0 || this.#pointerId !== null) return;
 
         const plot = this.plot;
 
         if (!plot) return;
 
-        this.#grabbed = true;
+        // A widget with no shape controls has nothing for a gesture to
+        // write to, so it does not grab at all. Bailing out here rather
+        // than in #onPointerMove matters: by then the pointer would be
+        // captured and the element stuck in `dragging`.
+        if (!this.#shapeControls({ required: false }).alpha) return;
+
+        this.#pointerId = event.pointerId;
         this.#origin = { x: event.clientX, y: event.clientY };
+
         // The *shape* values, captured exactly once, here. Every move
         // recomputes from these plus the total offset, so the result
         // cannot depend on rounding of the values written in between.
@@ -464,7 +524,11 @@ export class SparklineElement extends FormElement {
         plot.setPointerCapture?.(event.pointerId);
         this.setAttribute('dragging', '');
 
-        event.preventDefault();
+        // Not preventDefault(): the element's own focusability is not
+        // what this protects, but suppressing the default here also
+        // stops selection dragging out of the shadow root. CSS
+        // `touch-action: none` on the svg does the touch equivalent.
+        this.style.userSelect = 'none';
     }
 
     /**
@@ -526,7 +590,7 @@ export class SparklineElement extends FormElement {
      * @param {PointerEvent} event - The pointer event.
      */
     #onPointerMove (event) {
-        if (!this.#grabbed || !this.#origin) return;
+        if (this.#pointerId !== event.pointerId || !this.#origin) return;
 
         const gesture = this.#resolveGesture();
 
@@ -558,9 +622,9 @@ export class SparklineElement extends FormElement {
      * @param {PointerEvent} event - The pointer event.
      */
     #onPointerUp (event) {
-        if (!this.#grabbed) return;
+        if (this.#pointerId !== event.pointerId) return;
 
-        this.#grabbed = false;
+        this.#pointerId = null;
         this.#origin = null;
         this.#originParameters = null;
 
@@ -571,6 +635,7 @@ export class SparklineElement extends FormElement {
             // The pointer may already be gone.
         }
 
+        this.style.userSelect = '';
         this.removeAttribute('dragging');
     }
 
@@ -603,33 +668,19 @@ export class SparklineElement extends FormElement {
     }
 
     /**
-     * Write a parameter setting through the controls.
+     * Wire pointer handling and the typed path, then stand by, as the
+     * base class wants.
      *
-     * A parameter with no control is ignored rather than invented, so a
-     * widget that edits a subset of the function's parameters works.
+     * The pointer listeners go on the element rather than the internals
+     * so the element stays styleable and testable without reaching into
+     * a shadow root. The `change` listener goes on the form and is
+     * delegated, because the controls may live anywhere in the form —
+     * the README's example spreads them across paragraphs — and because
+     * a linked control's push must redraw too.
      *
-     * @param {object} parameters - Parameter name → value.
-     */
-    #writeParameters (parameters) {
-        if (!parameters) return;
-
-        for (const [name, value] of Object.entries(parameters)) {
-            const input = this.#controls.get(name);
-
-            if (!input) continue;
-
-            // Rounded for display only; the computation never reads
-            // these back, because the origin is captured at grab time.
-            writeValue(input, Number(value.toFixed(2)));
-        }
-    }
-
-    /**
-     * Wire pointer handling and then stand by, as the base class wants.
-     *
-     * The listeners go on the element rather than the internals so the
-     * element stays styleable and testable without reaching into a
-     * shadow root.
+     * This is the other half of "the inputs are the single source of
+     * truth": a drag writes through the controls and then renders, and
+     * so does a typed value, because both arrive here.
      */
     connectedCallback () {
         super.connectedCallback();
@@ -642,7 +693,42 @@ export class SparklineElement extends FormElement {
         this.addEventListener('pointermove', this.#boundMove);
         this.addEventListener('pointerup', this.#boundUp);
         this.addEventListener('pointercancel', this.#boundUp);
+
+        this.#listenForChanges();
     }
+
+    /**
+     * Listen for `change` on whichever container can see all of the
+     * widget's controls.
+     *
+     * Called from `connectedCallback()` and again from `setup()`, and
+     * this is not belt-and-braces: an element upgrades and connects
+     * *before* its form association is settled, so at connect time
+     * `this.form` can still be null. Listening on the element in that
+     * state catches only the controls physically inside it, and misses
+     * the window controls the README puts out in the surrounding
+     * paragraphs. By `setup()` the form is known, so the listener moves
+     * there.
+     */
+    #listenForChanges () {
+        const target = this.form || this;
+
+        if (this.#changeTarget === target) return;
+
+        if (this.#changeTarget) {
+            this.#changeTarget.removeEventListener('change', this.#boundChange);
+        }
+
+        this.#changeTarget = target;
+        target.addEventListener('change', this.#boundChange);
+    }
+
+    // The guard in `render()` makes an unrelated `change` cheap, so
+    // there is no need to check whether the event came from a control
+    // this widget owns.
+    #boundChange = () => this.render();
+
+    #changeTarget = null;
 
     #listening = false;
 
@@ -650,6 +736,15 @@ export class SparklineElement extends FormElement {
     #boundMove = (event) => this.#onPointerMove(event);
     #boundUp = (event) => this.#onPointerUp(event);
 }
+
+/**
+ * The controls that carry the dwell window.
+ *
+ * Not part of `ui:edits` — the widget edits shape parameters, not the
+ * window — but the displayed function is over `0 … hi - lo`, so the
+ * element has to find them to know how wide the picture is.
+ */
+const WINDOW_CONTROLS = ['lo', 'hi'];
 
 /**
  * The parameter pair the built-in gesture operates on.

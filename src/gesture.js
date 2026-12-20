@@ -145,12 +145,19 @@ export const applyGesture = function (params, tuning = {}, limits = {}) {
     const xScale = Number(tuning.xScale ?? GESTURE_TUNING.xScale);
     const yScale = Number(tuning.yScale ?? GESTURE_TUNING.yScale);
 
-    if (!Number.isFinite(xScale) || xScale === 0) {
-        throw new TypeError('applyGesture() needs a non-zero xScale');
+    // Positive, not merely non-zero: a negative scale silently reverses
+    // the axis, which reads as a bug in the gesture rather than as a
+    // configuration someone meant.
+    if (!Number.isFinite(xScale) || xScale <= 0) {
+        throw new TypeError(
+            'applyGesture() needs a positive xScale, got ' + xScale
+        );
     }
 
-    if (!Number.isFinite(yScale) || yScale === 0) {
-        throw new TypeError('applyGesture() needs a non-zero yScale');
+    if (!Number.isFinite(yScale) || yScale <= 0) {
+        throw new TypeError(
+            'applyGesture() needs a positive yScale, got ' + yScale
+        );
     }
 
     const dx = Number(params.dx ?? 0);
@@ -172,6 +179,13 @@ export const applyGesture = function (params, tuning = {}, limits = {}) {
 
     // Affine, not proportional: the offsets shift the *transformed*
     // coordinates, so the total travel is what counts.
+    if (!(alphaFloor + betaFloor > 0)) {
+        throw new TypeError(
+            'applyGesture() needs shape floors summing above zero, got ' +
+            JSON.stringify({ alphaFloor, betaFloor })
+        );
+    }
+
     let nu = current.nu - dy / yScale;
 
     // Feasibility first: mu is bounded below by alphaFloor/nu and above
@@ -188,6 +202,18 @@ export const applyGesture = function (params, tuning = {}, limits = {}) {
     // exactly where the Y axis put it.
     const low = Math.max(muFloor, alphaFloor / nu);
     const high = Math.min(muCeiling, 1 - betaFloor / nu);
+
+    // If the mean bounds contradict each other, one of the limits is
+    // impossible at this concentration -- a muFloor above 0.99, say, or
+    // a floor pair the nu cannot accommodate. Saying so beats clamping
+    // into whichever bound won and returning a parameter below its own
+    // floor, which is a silently wrong answer to a configuration error.
+    if (low > high) {
+        throw new RangeError(
+            'applyGesture() limits are unsatisfiable at nu=' + nu +
+            ': the mean must lie in [' + low + ', ' + high + ']'
+        );
+    }
 
     const mu = clamp(current.mu + dx / xScale, low, high);
 
@@ -232,12 +258,25 @@ export const roundParameters = function (params, places = {}) {
  * does not trigger a redraw. With integration-based rendering that is
  * the difference between smooth and unusable.
  *
+ * Every key is compared, not just `alpha` and `beta`. That matters
+ * because the renderer's state is not only the shape parameters: the
+ * support width is part of what the picture is a function of, and a
+ * comparison that only looked at the shape would call a change of `n`
+ * "no change" and leave the picture stale after exactly the edit that
+ * should have redrawn it.
+ *
  * @param {object} a - One parameter setting.
  * @param {object} b - The other.
- * @returns {boolean} True when either parameter differs.
+ * @returns {boolean} True when any key differs or is missing.
  */
 export const parametersChanged = function (a, b) {
     if (!a || !b) return true;
 
-    return a.alpha !== b.alpha || a.beta !== b.beta;
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+
+    for (const key of keys) {
+        if (a[key] !== b[key]) return true;
+    }
+
+    return false;
 };

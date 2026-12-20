@@ -165,6 +165,73 @@ test('a drag past a bound clamps rather than running away', async ({ page }) => 
     })).toBe(100);
 });
 
+test('a drag-enabled control can still be clicked into and typed into', async ({ page }) => {
+    await go(page);
+
+    await page.evaluate(function () {
+        window.forms.attachDrag(document.getElementById('drag'));
+    });
+
+    await page.locator('#drag').click();
+    await page.keyboard.type('55');
+
+    const state = await page.evaluate(function () {
+        return {
+            focused: document.activeElement.id,
+            value: document.getElementById('drag').value
+        };
+    });
+
+    // preventDefault() on pointerdown would leave focus on the body and
+    // make the typed half of the contract unreachable by mouse. The
+    // digits land after the existing value, because a click puts the
+    // caret at the end -- which is the browser's business, not ours.
+    expect(state.focused).toBe('drag');
+    expect(state.value).toBe('1055');
+});
+
+test('a second pointer does not hijack a drag in progress', async ({ page }) => {
+    await go(page);
+
+    await page.evaluate(function () {
+        window.forms.attachDrag(document.getElementById('drag'));
+    });
+
+    const outcome = await page.evaluate(function () {
+        const input = document.getElementById('drag');
+        const box = input.getBoundingClientRect();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+
+        const send = function (type, id, dx, dy) {
+            input.dispatchEvent(new PointerEvent(type, {
+                pointerId: id, clientX: x + dx, clientY: y + dy,
+                bubbles: true, button: 0
+            }));
+        };
+
+        send('pointerdown', 1, 0, 0);
+        send('pointermove', 1, 0, -20);
+
+        const afterFirst = input.value;
+
+        // A second finger arrives and moves: it must be ignored, not
+        // applied against the first pointer's origin.
+        send('pointermove', 2, 0, 400);
+        const afterSecond = input.value;
+
+        // And the second finger lifting must not end the first's drag.
+        send('pointerup', 2, 0, 400);
+        send('pointermove', 1, 0, -40);
+
+        return { afterFirst, afterSecond, afterResume: input.value };
+    });
+
+    expect(outcome.afterFirst).toBe('12');
+    expect(outcome.afterSecond).toBe('12');
+    expect(outcome.afterResume).toBe('14');
+});
+
 test('attaching to something that is not a numeric control fails loudly', async ({ page }) => {
     await go(page);
 

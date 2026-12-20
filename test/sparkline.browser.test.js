@@ -123,6 +123,103 @@ test('the widget resolves its display function through the graph', async ({ page
     expect(after.widget).toContain('#dwell-time-sparkline');
 });
 
+test('a drag redraws the picture', async ({ page }) => {
+    const errors = await go(page);
+
+    await attach(page);
+
+    const before = await page.evaluate(function () {
+        return window.__spark('spark').points;
+    });
+
+    await drag(page, { dx: 100 });
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    // The parameters moved *and* the picture followed. Asserting only
+    // on `parameters` is how a frozen polygon went unnoticed once.
+    expect(after.points).not.toBe(before);
+    expect(errors).toEqual([]);
+});
+
+test('a typed edit redraws the picture', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    const before = await page.evaluate(function () {
+        return window.__spark('spark').points;
+    });
+
+    await page.evaluate(function () {
+        const input = document.getElementById('in-alpha');
+
+        input.value = '6.0';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark').points;
+    });
+
+    // The inputs are the single source of truth, so the typed path has
+    // to reach the renderer exactly as the pointer path does.
+    expect(after).not.toBe(before);
+});
+
+test('a linked edit to the window width redraws the picture', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    const before = await page.evaluate(function () {
+        return window.__spark('spark').points;
+    });
+
+    // n = hi - lo is part of what the picture is a function of, so
+    // changing it must change the number of bars.
+    await page.evaluate(function () {
+        const hi = document.getElementById('in-hi');
+
+        hi.value = '30';
+        hi.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark').points;
+    });
+
+    expect(after).not.toBe(before);
+    expect(before.trim().split(/\s+/).length)
+        .not.toBe(after.trim().split(/\s+/).length);
+});
+
+test('a parameterless widget does not grab the pointer', async ({ page }) => {
+    const errors = await go(page);
+
+    await page.evaluate(function () {
+        window.forms.attach(document.getElementById('bare-form'),
+            window.forms.extract(document));
+    });
+
+    const box = await page.locator('#bare').boundingBox();
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60,
+        box.y + box.height / 2, { steps: 3 });
+    await page.mouse.up();
+
+    // Nothing to write to, so the grab is declined rather than failing
+    // mid-drag with the pointer captured and the element stuck.
+    const state = await page.evaluate(function () {
+        return document.getElementById('bare').hasAttribute('dragging');
+    });
+
+    expect(state).toBe(false);
+    expect(errors).toEqual([]);
+});
+
 test('a horizontal drag moves the mean and leaves the concentration alone', async ({ page }) => {
     const errors = await go(page);
 
@@ -189,17 +286,27 @@ test('the redraw is guarded on an actual parameter change', async ({ page }) => 
         const element = document.getElementById('spark');
         const before = element.polygon.getAttribute('points');
 
-        element.render();
+        // Nothing changed, so this must be a no-op.
+        const quiet = element.render();
+
+        // Now change a parameter and force nothing: it must redraw.
+        document.getElementById('in-alpha').value = '5.0';
+        const loud = element.render();
 
         return {
-            firstCallDrew: element.render() === false,
+            quiet,
+            loud,
             unchanged: before === element.polygon.getAttribute('points')
         };
     });
 
-    // A second render with nothing changed is a no-op.
-    expect(outcome.unchanged).toBe(true);
-    expect(outcome.firstCallDrew).toBe(true);
+    // A no-op render returns false AND leaves the picture alone -- both
+    // halves matter, because a guard that always says "unchanged" and a
+    // guard that never does are different bugs.
+    expect(outcome.quiet).toBe(false);
+    // A render after a real change must both report and redraw.
+    expect(outcome.loud).toBe(true);
+    expect(outcome.unchanged).toBe(false);
 });
 
 test('the tuning is read from the widget, not baked in', async ({ page }) => {
