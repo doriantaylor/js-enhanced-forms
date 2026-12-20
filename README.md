@@ -196,10 +196,71 @@ Conflicts](#dependencies--conflicts).
 The shifted beta binomial is a **step function** (a PMF over integers),
 whereas the continuous members of the family are rendered as a polygon
 sampled at regular intervals. The `<polygon>` in the template therefore
-needs two rendering modes, and which one applies is a property of the
-function being displayed, not of the element. That is one more thing
-the `ui:Widget` class above has to say, and one more reason not to
-hard-code a rendering strategy into `ml-sparkline`.
+needs two rendering modes.
+
+Which mode applies follows from the function's **range**, not from a
+per-element or per-widget setting: an integer-valued range is stepped,
+a continuous one is sampled and interpolated. That keeps the decision
+where the information already is, and means a new distribution needs no
+widget configuration to render correctly.
+
+This was the behaviour of the 2019 simulator, and worth stating
+explicitly because it is easy to mistake for a style choice: there,
+the discrete case built each bar from *a pair of points at the same
+height*, and the continuous case sampled one point per pixel column and
+let the polygon interpolate. The sampling cost differs accordingly —
+`n + 1` bars versus one sample per column — so the discrete case is
+substantially cheaper as well as different in shape.
+
+The same source also normalised by a family-specific default maximum
+(`2` for beta, `2 / (n + 1)` for beta-binomial) rather than a fixed
+scale, so the height a widget draws to is a function of the parameters.
+If that behaviour is kept, the widget also needs a normalisation
+constant from the function, not just the samples.
+
+## The gesture function, parametrized
+
+The 2019 simulator's gesture handling is worth mining rather than
+reinventing, because it solved the hard part: it operated in a
+*transformed* parameter space rather than on `alpha` and `beta`
+directly.
+
+```
+nu = alpha + beta          // concentration
+mu = alpha / nu            // mean
+mu += delta.x / 200        // drag right moves the mass
+nu -= delta.y / 25         // drag up tightens it
+mu  = clamp(mu, 0.01, 0.99)
+alpha = mu * nu, beta = (1 - mu) * nu
+alpha = max(alpha, 1), beta = max(beta, 1)
+```
+
+Four things follow from this, and they shape the function's contract:
+
+- **The gesture is a function of the parameter vector, not a constant.**
+  It must read current values, transform, apply the delta, and invert
+  the transform back to the parameters. Location on X and scale on Y is
+  the natural mapping for a two-parameter family, and it is what makes
+  the gesture feel like the plot itself is moving.
+- **The clamps are domain constraints, not cosmetics.** `alpha >= 1`
+  because a beta parameter below 1 inverts the distribution and makes
+  the integral slow; the `mu` bounds keep it away from degenerate
+  endpoints. These are the *same* constraints the SHACL shape states,
+  so they should not be allowed to drift apart — the gesture should
+  derive them rather than hard-code them.
+- **The scale factors were magic numbers** (`/200`, `/25`) with an
+  `XXX we may want to make this configurable` comment — the
+  hardcoded tuning parameters from the original. They depend on family
+  and widget size, so they are the natural first candidates for
+  graph-side configuration.
+- **Rendering is guarded on an actual parameter change**, so
+  sub-precision movement does not trigger re-renders. With
+  integration-based rendering that is the difference between smooth and
+  unusable.
+
+The gesture writes to the inputs and then re-reads them to render,
+which is the same "inputs are the single source of truth" contract the
+paragraph inputs already have.
 
 ## Three functions, not one
 
