@@ -125,4 +125,3 @@ export class FormElement extends RDfaElement {
     }
 }
 
-export default FormElement;

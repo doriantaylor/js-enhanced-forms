@@ -225,7 +225,9 @@ export const resolveTerm = function (term, prefixes = {}, base = null,
     const local = term.substring(colon + 1);
 
     if (prefix === '') {
-        // The default prefix, as in `:term`.
+        // The default prefix, as in `:term`. Only a colon with
+        // nothing after it is the default *prefix*; `:foo` with no
+        // `''` declared is an unresolvable term, not a resource.
         if (prefixes['']) return prefixes[''] + local;
 
         throw new UnresolvedTermError(term, kind);
@@ -287,13 +289,17 @@ export const fieldSpec = function (field, options = {}) {
 };
 
 /**
- * Format a value from the graph for display in a form control.
+ * Render a value from the graph for a form control.
  *
- * Numerics are rendered per their datatype so an integer does not
- * display as `10.0` and a decimal keeps its scale.
+ * The lexical form is passed through unchanged, which is what a form
+ * control wants: `"10"^^xsd:integer` displays as `10` and
+ * `"1.0"^^xsd:decimal` as `1.0`, each already round-tripping through
+ * the same expression on submit. Reformatting by datatype here would
+ * be wrong as well as lossy — it would turn `1.0` into `1` and change
+ * what the user submits.
  *
  * @param {object} literal - An rdflib Literal.
- * @returns {string} The lexical form for a form control.
+ * @returns {string} The lexical form.
  */
 export const formatValue = function (literal) {
     if (!literal) return '';
@@ -416,4 +422,3 @@ export const seedValue = function (graph, spec) {
     return formatValue(statements[0].object);
 };
 
-export default expandFields;
