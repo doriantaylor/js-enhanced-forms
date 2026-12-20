@@ -1,0 +1,265 @@
+/*
+ * ml-sparkline: the element as a whole.
+ *
+ * The unit tests pin the maths and the geometry; these pin the
+ * integration — that the widget's functions come out of the graph, that
+ * the picture is a step function over the right number of bars, and
+ * that a pointer drag writes through the inputs and redraws.
+ */
+
+import { test, expect } from '@playwright/test';
+
+const go = async (page) => {
+    const errors = [];
+
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('/test/browser/sparkline.html');
+    await page.waitForFunction('window.__ready === true');
+
+    return errors;
+};
+
+const attach = async (page) => {
+    await page.evaluate(function () {
+        const form = document.getElementById('spark-form');
+        const graph = window.forms.extract(document);
+
+        window.__graph = graph;
+        window.forms.attach(form, graph);
+    });
+};
+
+/**
+ * Drag the sparkline by a total offset.
+ *
+ * @param {object} page - The Playwright page.
+ * @param {object} offsets - dx and dy.
+ */
+const drag = async (page, { dx = 0, dy = 0 }) => {
+    const box = await page.locator('#spark').boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + dx, cy + dy, { steps: 4 });
+    await page.mouse.up();
+};
+
+test('the element draws a step function from the graph-defined function', async ({ page }) => {
+    const errors = await go(page);
+
+    await attach(page);
+
+    const spark = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    expect(errors).toEqual([]);
+    expect(spark.setUp).toBe(true);
+    expect(spark.display).toBe(true);
+
+    // n = hi - lo = 20 - 10 = 10, so 11 bars and 22 points.
+    expect(await page.evaluate(function () {
+        return window.__pairs(window.__spark('spark').points);
+    })).toBe(22);
+});
+
+test('each bar is a pair of points at one height', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    const pairs = await page.evaluate(function () {
+        return window.__spark('spark').points.trim().split(/\s+/)
+            .map((pair) => pair.split(',').map(Number));
+    });
+
+    // A step function, not a polyline: consecutive pairs share a height
+    // and the second one starts the next bar.
+    for (let i = 0; i < pairs.length; i += 2) {
+        expect(pairs[i][1]).toBeCloseTo(pairs[i + 1][1], 2);
+    }
+});
+
+test('the picture is a hump, not a flat line', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    const ys = await page.evaluate(function () {
+        return window.__spark('spark').points.trim().split(/\s+/)
+            .map((pair) => Number(pair.split(',')[1]));
+    });
+
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+
+    // The peak is well above the baseline. This is the assertion the
+    // 2019 renderer would have failed: its `2/(n+1)` scale compressed
+    // the picture toward the baseline.
+    expect(bottom - top).toBeGreaterThan(5);
+});
+
+test('the widget resolves its display function through the graph', async ({ page }) => {
+    await go(page);
+
+    // Before attach there is no graph, so nothing resolves.
+    const before = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    expect(before.display).toBe(false);
+
+    await attach(page);
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    expect(after.display).toBe(true);
+    expect(after.widget).toContain('#dwell-time-sparkline');
+});
+
+test('a horizontal drag moves the mean and leaves the concentration alone', async ({ page }) => {
+    const errors = await go(page);
+
+    await attach(page);
+    await drag(page, { dx: 100 });
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    const alpha = after.parameters['bn-alpha'];
+    const beta = after.parameters['bn-beta'];
+
+    // 100px at xScale 200 is +0.5 in mu; nu is untouched.
+    expect(alpha + beta).toBeCloseTo(4, 2);
+    expect(alpha / (alpha + beta)).toBeCloseTo(0.75, 2);
+    expect(errors).toEqual([]);
+});
+
+test('a vertical drag moves the concentration and leaves the mean alone', async ({ page }) => {
+    await go(page);
+    await attach(page);
+    await drag(page, { dy: -50 });
+
+    const after = await page.evaluate(function () {
+        return window.__spark('spark');
+    });
+
+    const alpha = after.parameters['bn-alpha'];
+    const beta = after.parameters['bn-beta'];
+
+    // 50px at yScale 25 is +2 in nu, from the grab value of 4.
+    expect(alpha + beta).toBeCloseTo(6, 2);
+    expect(alpha / (alpha + beta)).toBeCloseTo(0.5, 2);
+});
+
+test('a drag writes through the controls, so the form sees it', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    await drag(page, { dx: 80 });
+
+    const state = await page.evaluate(function () {
+        const alpha = document.getElementById('in-alpha');
+        const beta = document.getElementById('in-beta');
+
+        return {
+            alpha: alpha.value,
+            beta: beta.value,
+            changes: window.__changeCount
+        };
+    });
+
+    // The property, not the attribute: this is what a FormData reads.
+    expect(Number(state.alpha)).toBeGreaterThan(2);
+    expect(Number(state.beta)).toBeLessThan(2);
+});
+
+test('the redraw is guarded on an actual parameter change', async ({ page }) => {
+    await go(page);
+    await attach(page);
+
+    const outcome = await page.evaluate(function () {
+        const element = document.getElementById('spark');
+        const before = element.polygon.getAttribute('points');
+
+        element.render();
+
+        return {
+            firstCallDrew: element.render() === false,
+            unchanged: before === element.polygon.getAttribute('points')
+        };
+    });
+
+    // A second render with nothing changed is a no-op.
+    expect(outcome.unchanged).toBe(true);
+    expect(outcome.firstCallDrew).toBe(true);
+});
+
+test('the tuning is read from the widget, not baked in', async ({ page }) => {
+    await go(page);
+
+    const tuning = await page.evaluate(function () {
+        return window.__spark('spark').tuning;
+    });
+
+    expect(tuning).toEqual({ xScale: 200, yScale: 25 });
+
+    // And it is honoured: the same drag at a doubled xScale moves half
+    // as far. The drag stays short of 40px, because at 40 and beyond
+    // the beta floor binds and both scales land on the same clamped
+    // answer — which would test the floor rather than the scale.
+    await attach(page);
+    await drag(page, { dx: 20 });
+
+    const atDefault = await page.evaluate(function () {
+        return window.__spark('spark').parameters['bn-alpha'];
+    });
+
+    await page.reload();
+    await page.waitForFunction('window.__ready === true');
+
+    await page.evaluate(function () {
+        document.getElementById('spark').setAttribute('x-scale', '400');
+    });
+
+    await attach(page);
+    await drag(page, { dx: 20 });
+
+    const atDoubled = await page.evaluate(function () {
+        return window.__spark('spark').parameters['bn-alpha'];
+    });
+
+    // Half the mu shift, so alpha moves half as far from where it
+    // started — 2.0, the fixture's authored value.
+    expect(atDoubled).toBeLessThan(atDefault);
+    expect(atDefault - 2).toBeCloseTo(2 * (atDoubled - 2), 2);
+});
+
+test('an element with no resolvable display function renders nothing rather than throwing', async ({ page }) => {
+    const errors = await go(page);
+
+    const state = await page.evaluate(function () {
+        const form = document.getElementById('bare-form');
+        const graph = window.forms.extract(document);
+
+        window.forms.attach(form, graph);
+
+        return {
+            setUp: document.getElementById('bare').isSetUp,
+            points: window.__spark('bare').points
+        };
+    });
+
+    // `#unregistered-widget` names no functions at all, so setup
+    // succeeds with no display and the polygon stays empty.
+    expect(state.setUp).toBe(true);
+    expect(state.points).toBe('');
+    expect(errors).toEqual([]);
+});

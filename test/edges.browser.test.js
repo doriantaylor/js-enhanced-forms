@@ -87,7 +87,6 @@ test('an undeclared prefix in property= fails loudly', async ({ page }) => {
     await go(page);
 
     const failure = await page.evaluate(function () {
-        const form = document.getElementById('the-form');
         const holder = document.createElement('div');
 
         holder.innerHTML =
@@ -148,7 +147,6 @@ test('a field inside a rel= ancestor is skipped', async ({ page }) => {
     await go(page);
 
     const out = await page.evaluate(function () {
-        const form = document.getElementById('the-form');
         const holder = document.createElement('div');
 
         holder.innerHTML =
