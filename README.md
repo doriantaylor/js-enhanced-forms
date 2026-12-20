@@ -24,9 +24,26 @@ as well as a constraint and partial application:
 <#beta-binomial-shifted-cdf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
-  tfo:accepts xsd:decimal ;
-  tfo:returns xsd:decimal ;
-  tfo:implementation <javascript:window.mathFunctions.shiftedBBNCDF> .
+  tfo:implementation <#shiftedBBNCDF> .
+
+<#beta-binomial-shifted-pmf> a tfo:Function ;
+  tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
+  tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
+  tfo:implementation <#shiftedBBNPMF> .
+
+<#sparkline-parameters> a tfo:Function ;
+  tfo:implementation <#pointerToParameters> .
+
+<!--
+  The widget: what to display, what to send downstream, and how to
+  turn gestures into parameters. The `ui:` namespace is provisional —
+  see the note below.
+-->
+<#dwell-time-sparkline> a ui:Widget ;
+  ui:displays <#beta-binomial-shifted-pmf> ;
+  ui:emits <#beta-binomial-shifted-cdf> ;
+  ui:gesture <#sparkline-parameters> ;
+  ui:edits <#bn-alpha>, <#bn-beta> .
 
 <#gte-1> a rdfs:Datatype ;
   owl:equivalentClass [
@@ -79,8 +96,27 @@ as well as a constraint and partial application:
 > To reduce clutter, this example is given as Turtle, but is intended
 > to be embedded in the document as RDFa, or at least dereferenceable
 > from it. URIs have likewise been truncated against an imaginary base
-> address. Also, the exact mechanism for resolving the JavaScript
-> function has yet to be determined.
+> address.
+>
+> **Resolution of `tfo:implementation`.** The URI is an identifier, not
+> something to fetch or evaluate: the page supplies the code and keys
+> it by IRI (`register({ '#shiftedBBNCDF': shiftedBBNCDF })`), so
+> nothing that arrives through a form can become executable. A
+> `javascript:` URI that gets `eval`'d would be stored XSS waiting to
+> happen, since form data round-trips through RDF-KV.
+>
+> **The `ui:` namespace is provisional.** It exists because one class
+> has to relate three things that are genuinely different functions:
+> the one displayed in the widget (the PMF), the one sent downstream to
+> the dynamical model (the CDF), and the one that turns pointer input
+> into parameters. TFO describes computation, so it has no room for
+> "which of these does the UI show?" The relations will be defined
+> properly once a second element shows which parts are shared; for now
+> they are four properties and a class.
+>
+> **No `tfo:accepts`/`tfo:returns`.** Those describe content types
+> crossing a `QUERY` request, which is not what an in-process function
+> does. Argument types live on the parameters' `rdfs:range`, above.
 
 Elsewhere in the document we have a form with custom elements,
 decorated with RDFa:
@@ -89,8 +125,8 @@ decorated with RDFa:
 <form>
   <p>The state will remain on between <span about="#dwell-time"><input type="number" property="#sbbn-lo" datatype="xsd:integer" content="10"/> and <input type="number" property="#sbbn-hi" datatype="xsd:integer" content="20"/> weeks</span>
   <ml-sparkline about="#dwell-time">
-    <input type="number" property="#bn-alpha" content="1" datatype="xsd:decimal"/>
-    <input type="number" property="#bn-beta" content="1" datatype="xsd:decimal"/>
+    <input type="number" property="#bn-alpha" content="1.0" datatype="xsd:decimal"/>
+    <input type="number" property="#bn-beta" content="1.0" datatype="xsd:decimal"/>
   </ml-sparkline>.</p>
 </form>
 ```
@@ -104,15 +140,19 @@ can be automatically expanded to [RDF-KV](https://doriantaylor.com/rdf-kv):
 
 ```html
 <form>
-  <p>The state will remain on between <span about="#dwell-time"><input type="number" property="#bbn-lo" datatype="xsd:integer" content="10" name="= #dwell-time #sbbn-lo ^xsd:integer" value="10"/> and <input type="number" property="#sbbn-hi" datatype="xsd:integer" content="20" name="= #dwell-time #bbn-hi ^xsd:integer" value="20"/> weeks</span>
+  <p>The state will remain on between <span about="#dwell-time"><input type="number" property="#sbbn-lo" datatype="xsd:integer" content="10" name="= pg:dwell-time pg:sbbn-lo ^xsd:integer" value="10"/> and <input type="number" property="#sbbn-hi" datatype="xsd:integer" content="20" name="= pg:dwell-time pg:sbbn-hi ^xsd:integer" value="20"/> weeks</span>
   <ml-sparkline about="#dwell-time">
-    <input type="number" property="#bn-alpha" content="1" datatype="xsd:decimal" name="= #dwell-time #bn-alpha ^xsd:decimal" value="1.0"/>
-    <input type="number" property="#bn-beta" content="1" datatype="xsd:decimal" name="= #dwell-time #bn-beta ^xsd:decimal" value="1.0"/>
+    <input type="number" property="#bn-alpha" content="1.0" datatype="xsd:decimal" name="= pg:dwell-time pg:bn-alpha ^xsd:decimal" value="1.0"/>
+    <input type="number" property="#bn-beta" content="1.0" datatype="xsd:decimal" name="= pg:dwell-time pg:bn-beta ^xsd:decimal" value="1.0"/>
   </ml-sparkline>.</p>
 </form>
 ```
 
-> This can be an artifact of the templating system and out of scope.
+> The `name=` expressions use the document prefix `pg` (`pg:` is the
+> page itself). Bare fragment terms such as `= #dwell-time #sbbn-lo`
+> read more naturally but do not parse: RDF-KV's grammar requires a
+> colon in every term, so a fragment term is silently dropped and the
+> delta comes back empty. CURIEs and absolute URIs both parse.
 
 The result from applying an [RDF-KV
 processor](https://github.com/doriantaylor/js-rdf-kv) to the form is a
@@ -128,6 +168,59 @@ graph delta that will yield the following statements:
 
 This structure can then be used downstream to construct a partial
 function application.
+
+# The paradigm case: shifted beta binomial
+
+The dwell-time example is the design's test case, because its
+parameters are *not* all alike and the widget boundary falls between
+them:
+
+| Parameter | Lives | Kind |
+|---|---|---|
+| `alpha`, `beta` | *inside* `<ml-sparkline>` | continuous, shape parameters, overlaid on the plot |
+| `lo`, `hi` | *outside*, as ordinary inputs in the sentence | integers, structural parameters |
+
+That split is not arbitrary. `alpha` and `beta` are what a pointer
+gesture manipulates, so they belong to the widget. `lo` and `hi` read
+as prose ("between 10 and 20 weeks") and must stay ordinary controls in
+the paragraph flow, individually addressable and operable without the
+sparkline. `lo` and `hi` also determine the *domain*: `n = hi - lo` for
+an ordinary beta binomial, so `hi > lo` with both integers, and the
+shift is the addition of `lo` afterwards. Note that `hi` therefore
+constrains `n`, hence the `sh:lessThan` in the shape above and the
+linked-constraint requirement described under [Dependencies &
+Conflicts](#dependencies--conflicts).
+
+## Discrete versus continuous rendering
+
+The shifted beta binomial is a **step function** (a PMF over integers),
+whereas the continuous members of the family are rendered as a polygon
+sampled at regular intervals. The `<polygon>` in the template therefore
+needs two rendering modes, and which one applies is a property of the
+function being displayed, not of the element. That is one more thing
+the `ui:Widget` class above has to say, and one more reason not to
+hard-code a rendering strategy into `ml-sparkline`.
+
+## Three functions, not one
+
+The single most important consequence — and the reason the `ui:` class
+exists at all — is that this one widget involves three distinct
+functions:
+
+- **Displayed:** the PMF. A PMF is more legible as a sparkline than a
+  CDF, because its shape shows where the mass is.
+- **Emitted:** the CDF. The dynamical model wants a CDF, so this is what
+  goes downstream as the `tfo:Partial`'s `tfo:function`.
+- **Gesture:** the function mapping pointer deltas to a `(alpha, beta)`
+  pair. This one is unlike the other two: its *inputs* are not the
+  model parameters but screen coordinates and current parameter values,
+  and its *output* is a parameter setting.
+
+Confusing any two of these produces a plausible design that is subtly
+wrong — sending the PMF downstream gives the model the wrong thing, and
+displaying the CDF makes the widget less readable. Keeping them as
+separate graph resources is what makes the difference explicit and
+configurable.
 
 # Elements
 
@@ -278,20 +371,24 @@ example of this currently.
     this means `tfo:Partial` for now; it may not actually matter for
     other elements)
   * search the graph for the `tfo:function` associated with the subject
-    * (will we need more than one function?)
-    * (will we need another ontology for relating the functions
-      together? for example the model may _use_ the CDF of a
-      probability distribution but we might want to _display_ its PDF
-      in the sparkline because it's more intuitive)
+    * ~~will we need more than one function?~~ **Yes** — see the
+      paradigm case: the displayed (PMF), emitted (CDF), and gesture
+      functions are three separate resources, related by the
+      `ui:Widget` class.
+    * ~~will we need another ontology for relating the functions
+      together?~~ **Provisionally yes** — a `ui:` namespace carrying
+      four properties, to be formalised once a second element shows
+      what is shared. It is presentation, so it does not belong in
+      TFO.
     * (also we might want functions — and partial function
       applications — for shifting and/or scaling the display that
       aren't the raw function)
-    * (we will definitely need a function for transforming the pointer
-      event deltas into parameters)
-    * (we might end up with an RDF class for the actual widget which
-      relates the function that the widget is supposed to represent,
-      to the function that is actually displayed on the widget, to the
-      parameter manipulation function.)
+    * ~~we will definitely need a function for transforming the pointer
+      event deltas into parameters~~ **Confirmed**; it is
+      `ui:gesture`, and it is `tfo:Function`-shaped.
+    * ~~we might end up with an RDF class for the actual widget~~ **We
+      do**: `ui:Widget`, relating `ui:displays` / `ui:emits` /
+      `ui:gesture` / `ui:edits`.
 * whether integrated into `setup()` or not, some method should prepare the 
   * find descendant `<input>`/`<select>`/`<button>`/`<textarea>` etc
     with `property=` attributes
