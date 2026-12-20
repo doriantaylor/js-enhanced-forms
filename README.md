@@ -627,6 +627,25 @@ a higher than `#sbbn-lo`. this involves not just changing the input's
 `#sbbn-lo` is increased. Likewise `#sbbn-lo` should get pushed down
 when `#sbbn-hi` is decreased past the prescribed limit.
 
+For now this is carried entirely by the existing `min`/`max`/`step`
+attributes rather than by anything in the graph: the SHACL shape declares
+the relationship, and the attributes implement it. Concretely, with `lo`
+and `hi` and a shared `step`:
+
+- `hi.min = lo.min + step`, and `lo.max = hi.max - step` when `hi.max` is
+  set. Note this is derived from the *minima*, not from the current values.
+- Both inputs' `step` must agree. One may be absent and is filled in at
+  attach time; if both are present and disagree, that is an error.
+- Widening is free: raising `hi` leaves `lo` alone, and vice versa.
+- Narrowing stops at `step`. Below that, the other input is pushed along
+  with it, until a bound is reached — at which point the edit clamps.
+
+Note the derived floor is weaker than what a page will usually want: the
+declared ranges are `xsd:nonNegativeInteger` and `xsd:positiveInteger`, so
+`lo.min` derives to 0, whereas the sketch's inputs want `min="20"`. That is
+the intended split — the graph supplies what is derivable, and the author
+narrows it by hand — not an inconsistency.
+
 ## Inputs as Functions of Controls
 
 Sometimes the thing we want to actually submit to the form is not a
