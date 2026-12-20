@@ -141,8 +141,24 @@ test('resolveTerm expands a CURIE and passes absolute URIs through', () => {
     assert.equal(resolveTerm('http://example.com/x', PREFIXES),
         'http://example.com/x');
 
-    // An unresolvable prefix is left alone rather than mangled.
-    assert.equal(resolveTerm('nope:x', PREFIXES), 'nope:x');
+    // An opaque scheme is a resource, not a CURIE.
+    assert.equal(resolveTerm('urn:uuid:1234', PREFIXES), 'urn:uuid:1234');
+
+    // A fragment resolves against the base.
+    assert.equal(resolveTerm('#term', PREFIXES, BASE), BASE + '#term');
+});
+
+test('an undeclared prefix is an error, not a silent passthrough', () => {
+    // Left as a passthrough, `foo:bar` would reach rdf-kv as a
+    // scheme-URI and land in the store as a non-dereferenceable URI.
+    assert.throws(() => resolveTerm('nope:thing', PREFIXES),
+        /Unable to resolve/);
+    assert.throws(() => resolveTerm('#term', PREFIXES), /Unable to resolve/);
+});
+
+test('the default prefix resolves when it is declared', () => {
+    assert.equal(resolveTerm(':term', { '': BASE + '#', ...PREFIXES }),
+        BASE + '#term');
 });
 
 test('formatValue stringifies a literal', () => {

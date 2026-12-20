@@ -62,6 +62,15 @@ export const attach = function (form, graph, options = {}) {
 
     if (form.graph === graph) return form;
 
+    // A *different* graph is a replacement, not a re-attach. Elements
+    // that already ran setup() against the old graph must be reset or
+    // they would be skipped below and never see the new data.
+    if (form.graph) {
+        for (const element of form.querySelectorAll('*')) {
+            if (element instanceof FormElement) element.reset();
+        }
+    }
+
     form.graph = graph;
 
     const doc = form.ownerDocument || document;

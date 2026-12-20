@@ -9,7 +9,8 @@
 export { attach, formPrefixes } from './attach.js';
 
 export { expandFields, buildNameExpression, fieldSpec, datatypeOf,
-    resolveTerm, renderTerm, formatValue, seedValue, inCollection,
+    resolveTerm, renderTerm, formatValue, setFieldValue, seedValue,
+    inCollection,
     FIELD_SELECTOR, REPLACE_OPERATOR } from './fields.js';
 
 export { FormElement, NoFormGraphError } from './element.js';

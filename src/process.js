@@ -41,9 +41,13 @@ export const processForm = function (form, data, options = {}) {
 
     // A subject is required by the constructor even when every field
     // name carries its own; the document URI is the RDFa default.
+    // Same normalization as formPrefixes(), or the prefix namespace
+    // and the fallback subject would disagree about "the document".
+    const documentURI = doc.baseURI.replace(/#.*$/, '');
+
     const fallback = options.subject ||
-        form.graph?.sym(doc.baseURI) ||
-        { termType: 'NamedNode', value: doc.baseURI };
+        form.graph?.sym(documentURI) ||
+        { termType: 'NamedNode', value: documentURI };
 
     const kv = new KV({ subject: fallback, prefixes,
         callback: options.callback || null });

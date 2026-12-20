@@ -14,7 +14,8 @@
  * both of which the grammar accepts.
  */
 
-import { subjectOf } from '@methodandstructure/rdfa-utils';
+import { subjectOf, UnresolvedTermError }
+    from '@methodandstructure/rdfa-utils';
 
 /**
  * The elements that carry an expanded name expression.
@@ -168,8 +169,21 @@ export const datatypeOf = function (field, prefixes = {}, base = null) {
 
     if (trimmed === '') return null;
 
-    return resolveTerm(trimmed, prefixes, base);
+    return resolveTerm(trimmed, prefixes, base, 'datatype');
 };
+
+/**
+ * URL schemes that appear in RDF-position terms without being CURIEs.
+ *
+ * `urn:uuid:…` is a resource, not a CURIE with the prefix `urn`, and
+ * an implementation reference may be a `mailto:` or a `data:` URI.
+ * Anything else with a colon and no declaration is treated as a CURIE
+ * and required to resolve, so a typo fails loudly instead of
+ * becoming a relative URI in the store.
+ */
+const NON_CURIE_SCHEMES = new Set([
+    'urn', 'mailto', 'tel', 'data', 'javascript', 'file', 'about'
+]);
 
 /**
  * Resolve one RDFa-ish term against a prefix map and a base URI.
@@ -179,31 +193,52 @@ export const datatypeOf = function (field, prefixes = {}, base = null) {
  * predicates. Leaving them relative would hand rdflib a term it
  * rejects as non-absolute, and rdf-kv a term its grammar drops.
  *
+ * An unknown CURIE prefix is an error, not a passthrough: the emitted
+ * name expression would carry `foo:bar`, rdf-kv would accept it as a
+ * scheme-URI, and the store would then hold a relative datatype or
+ * predicate that nothing can dereference. Failing here names the
+ * actual problem.
+ *
  * @param {string} term - The term as written.
  * @param {object} prefixes - Prefix → namespace map.
  * @param {?string} [base] - The absolute base URI.
- * @returns {?string} An absolute URI, or the term unchanged when it
- *   cannot be made absolute.
+ * @param {string} [kind] - What role the term plays, for the message.
+ * @returns {?string} An absolute URI.
+ * @throws {UnresolvedTermError} When the term cannot be made absolute.
  */
-export const resolveTerm = function (term, prefixes = {}, base = null) {
+export const resolveTerm = function (term, prefixes = {}, base = null,
+    kind = 'term') {
+
     if (!term) return null;
 
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(term)) {
-        // Absolute already, or a CURIE whose prefix we may know.
-        const colon = term.indexOf(':');
-        const prefix = term.substring(0, colon);
+    const colon = term.indexOf(':');
 
-        if (prefixes[prefix]) return prefixes[prefix] + term.substring(colon + 1);
+    if (colon < 0) {
+        // No colon, so not a CURIE: a fragment or path against the
+        // document base.
+        if (!base) throw new UnresolvedTermError(term, kind);
 
-        return term;
-    }
-
-    if (base) {
-        // A fragment or path reference against the document base.
         return new URL(term, base).href;
     }
 
-    return term;
+    const prefix = term.substring(0, colon);
+    const local = term.substring(colon + 1);
+
+    if (prefix === '') {
+        // The default prefix, as in `:term`.
+        if (prefixes['']) return prefixes[''] + local;
+
+        throw new UnresolvedTermError(term, kind);
+    }
+
+    if (prefixes[prefix]) return prefixes[prefix] + local;
+
+    // An absolute URI, either `scheme://…` or a non-CURIE scheme.
+    if (local.startsWith('//')) return term;
+
+    if (NON_CURIE_SCHEMES.has(prefix.toLowerCase())) return term;
+
+    throw new UnresolvedTermError(term, kind);
 };
 
 /**
@@ -228,7 +263,9 @@ export const fieldSpec = function (field, options = {}) {
 
     // The first property is the one the field asserts; a control with
     // several is not a shape the README describes.
-    const predicate = resolveTerm(property.split(/\s+/)[0], prefixes, base);
+    const predicate = resolveTerm(
+        property.split(/\s+/)[0], prefixes, base, 'property'
+    );
 
     // Language and datatype are mutually exclusive on a literal.
     // An explicit `datatype=` always wins: it says exactly what the
@@ -309,21 +346,54 @@ export const expandFields = function (root, graph, options = {}) {
 
         const seeded = graph ? seedValue(graph, spec) : null;
 
-        if (seeded !== null) {
-            field.setAttribute('value', seeded);
-
-            // A <button> shows its text, not a value attribute, so
-            // keep the two in step rather than only setting the
-            // attribute.
-            if (field.localName === 'button' && !field.textContent.trim()) {
-                field.textContent = seeded;
-            }
-        }
+        if (seeded !== null) setFieldValue(field, seeded);
 
         fields.push(field);
     }
 
     return fields;
+};
+
+/**
+ * Put a seeded value into a control in the way that control actually
+ * reads it.
+ *
+ * `value=` is the right attribute only for `<input>`. A `<textarea>`'s
+ * content is its text, a `<select>`'s is whichever `<option>` is
+ * selected, and a `<button>`'s is its label — setting `value=` on
+ * those sets an attribute the browser and a `FormData` both ignore.
+ *
+ * @param {Element} field - The form control.
+ * @param {string} value - The lexical form to seed.
+ */
+export const setFieldValue = function (field, value) {
+    switch (field.localName) {
+        case 'textarea':
+            field.textContent = value;
+            break;
+
+        case 'select': {
+            const options = [...field.options];
+
+            // Match on the option's value, falling back to its label,
+            // so `<option>10</option>` works as well as
+            // `<option value="10">`.
+            const match = options.find((option) =>
+                option.value === value || option.textContent.trim() === value);
+
+            if (match) match.selected = true;
+            break;
+        }
+
+        case 'button':
+            field.setAttribute('value', value);
+
+            if (!field.textContent.trim()) field.textContent = value;
+            break;
+
+        default:
+            field.setAttribute('value', value);
+    }
 };
 
 /**

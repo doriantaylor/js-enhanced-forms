@@ -24,6 +24,7 @@ export const EXPECTED_EXPORTS = [
     'renderTerm',
     'resolveTerm',
     'seedValue',
+    'setFieldValue',
     'subjectOf'
 ];
 
