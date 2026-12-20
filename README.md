@@ -24,13 +24,21 @@ as well as a constraint and partial application:
 <#beta-binomial-shifted-cdf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
+  tfo:range xsd:decimal ;
   tfo:implementation <#shiftedBBNCDF> .
 
 <#beta-binomial-shifted-pmf> a tfo:Function ;
   tfo:parameter <#bn-alpha>, <#bn-beta>, <#sbbn-lo>, <#sbbn-hi> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-lo> <#sbbn-hi> ) ;
+  tfo:range xsd:decimal ;
   tfo:implementation <#shiftedBBNPMF> .
 
+<!--
+  Note the open question below: both functions have a decimal *range*,
+  but the PMF's *support* is the integers lo..hi, which is what makes
+  it stepped. "Integer range implies stepped" is a shorthand that does
+  not survive contact with a PMF.
+-->
 <#sparkline-parameters> a tfo:Function ;
   tfo:implementation <#pointerToParameters> .
 
@@ -198,19 +206,33 @@ whereas the continuous members of the family are rendered as a polygon
 sampled at regular intervals. The `<polygon>` in the template therefore
 needs two rendering modes.
 
-Which mode applies follows from the function's **range**, not from a
-per-element or per-widget setting: an integer-valued range is stepped,
-a continuous one is sampled and interpolated. That keeps the decision
-where the information already is, and means a new distribution needs no
-widget configuration to render correctly.
+The rule of thumb is "an integer range means stepped", and that is
+right for the cases that matter — but it is worth being precise about
+what is integer, because a PMF is a case where the shorthand does not
+literally hold. A PMF's **range** is the probabilities, which are
+decimals; its **support** is the integers. It is a step function
+because the *argument* is discrete, not because the value is.
 
-This was the behaviour of the 2019 simulator, and worth stating
-explicitly because it is easy to mistake for a style choice: there,
-the discrete case built each bar from *a pair of points at the same
-height*, and the continuous case sampled one point per pixel column and
-let the polygon interpolate. The sampling cost differs accordingly —
-`n + 1` bars versus one sample per column — so the discrete case is
-substantially cheaper as well as different in shape.
+So whichever way this is expressed, the integer-ness that matters is
+of the **support**, not of `tfo:range` as proposed above. Three ways to
+square that, none settled:
+
+1. **Derive from the support datatype** — which needs a term for the
+   support, since `tfo:range` is about values.
+2. **Assert it per function** — `spv:stepped`, simple but duplicative.
+3. **Let the implementation declare it** — the function knows whether
+   it is discrete, so the renderer asks it rather than inferring.
+
+This is recorded as an open question in `tfo-expansions.org`; the
+implementation should not guess at it.
+
+That this behaviour was the 2019 simulator's is worth stating, because
+it is easy to mistake for a style choice: there, the discrete case
+built each bar from *a pair of points at the same height*, and the
+continuous case sampled one point per pixel column and let the polygon
+interpolate. The sampling cost differs accordingly — `n + 1` bars
+versus one sample per column — so the discrete case is substantially
+cheaper as well as different in shape.
 
 The same source also normalised by a family-specific default maximum
 (`2` for beta, `2 / (n + 1)` for beta-binomial) rather than a fixed
