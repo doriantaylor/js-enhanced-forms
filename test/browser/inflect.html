@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>inflection fixture</title>
+</head>
+<body>
+<!--
+    The README's own example, with the fragments carrying their initial
+    form. `ml-s` open for the singular is what the markup's value= says;
+    the element corrects it on connection anyway, so the attribute here
+    is belt-and-braces rather than load-bearing.
+-->
+<form id="inflect-form">
+  <p>I would like
+    <ml-inflect id="ponies">
+      <input type="number" id="pony-count" name="pony-count" value="1">
+      pon<ml-s open="">y</ml-s><ml-p>ies</ml-p>
+    </ml-inflect>.
+  </p>
+
+  <!--
+      The additive shape: the singular contributes an invariant stem and
+      the plural an ending, so both fragments are present and only the
+      ending alternates. "one box" / "two boxes".
+  -->
+  <p>and
+    <ml-inflect id="boxes">
+      <input type="number" id="box-count" name="box-count" value="1">
+      box<ml-s open=""></ml-s><ml-p>es</ml-p>
+    </ml-inflect>.
+  </p>
+
+  <!--
+      A French-shaped case, to show the mechanism is not English: one
+      form for zero and one, another for the rest.
+  -->
+  <p>Il y a
+    <ml-inflect id="chevaux">
+      <input type="number" id="horse-count" name="horse-count" value="0">
+      <ml-s open="">cheval</ml-s><ml-p>chevaux</ml-p>
+    </ml-inflect>.
+  </p>
+</form>
+
+<script type="module" src="/test/browser/inflect-init.js"></script>
+</body>
+</html>

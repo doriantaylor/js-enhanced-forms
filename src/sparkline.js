@@ -26,6 +26,7 @@ import { applyGesture, toMuNu, parametersChanged, GESTURE_TUNING }
     from './gesture.js';
 import { renderPoints } from './render.js';
 import { writeValue } from './drag.js';
+import { placeParameters } from './parameters.js';
 import { subjectOf } from '@methodandstructure/rdfa-utils';
 
 /**
@@ -535,17 +536,20 @@ export class SparklineElement extends FormElement {
      * The controls carrying the shape parameters, in the order the
      * gesture needs them.
      *
-     * `applyGesture` is specifically about the beta-binomial's two shape
-     * parameters, while the graph names them by URI — `<#bn-alpha>`, say,
-     * whose local name is `bn-alpha`. Something has to bridge that, and
-     * the honest place is here rather than inside the maths.
+     * This is the *display* side only. The graph names parameters by URI
+     * — `<#bn-alpha>`, say, whose local name is `bn-alpha` — while a
+     * display function is entitled to call its argument whatever it
+     * likes. Something has to bridge that.
+     *
+     * The gesture path no longer needs this: a gesture returns its
+     * parameters keyed by predicate URI, and `placeParameters` finds the
+     * controls directly. Only the display function still wants named
+     * arguments, because it is called once per sample.
      *
      * The convention is the authoring order of `ui:edits`, which is
      * curated by hand and so carries intent. A widget may override it
      * with a `shape-parameters=` attribute naming the local names
-     * explicitly. Either way this is a gap in the `ui:` vocabulary —
-     * naming which parameter plays which role — that a second element
-     * will make worth filling.
+     * explicitly.
      *
      * @param {object} [options] - Lookup options.
      * @param {boolean} [options.required=true] - Throw when the two
@@ -596,22 +600,28 @@ export class SparklineElement extends FormElement {
 
         if (!gesture || !this.#originParameters) return;
 
-        const shape = this.#shapeControls();
-
         // The origin values captured at pointerdown, never the current
         // control values: reading those back would put the rounding
         // back into the computation. The offsets are totals from the
         // grab, so the result is path-independent.
+        //
+        // The gesture is handed a receptacle: it gets the coordinates
+        // and the parameter set, and returns either a vector or an
+        // object keyed by predicate URI. Placing the result is this
+        // element's job, not the function's -- which is what lets a
+        // gesture written for one widget drive another.
         const next = gesture({
-            alpha: this.#originParameters.alpha,
-            beta: this.#originParameters.beta,
+            ...this.#originParameters,
             dx: event.clientX - this.#origin.x,
             dy: event.clientY - this.#origin.y
         }, this.tuning);
 
+        const placed = placeParameters(next, this.#targets());
+
         // Rounded for display only, which is what the inputs are for.
-        writeValue(shape.alpha, Math.round(next.alpha * 100) / 100);
-        writeValue(shape.beta, Math.round(next.beta * 100) / 100);
+        for (const [control, value] of placed) {
+            writeValue(control, Math.round(value * 100) / 100);
+        }
 
         this.render();
     }
@@ -637,6 +647,45 @@ export class SparklineElement extends FormElement {
 
         this.style.userSelect = '';
         this.removeAttribute('dragging');
+    }
+
+    /**
+     * The controls a gesture may write to, in positional order.
+     *
+     * The order is what a gesture returning a plain vector is placed
+     * against, so it comes from `ui:edits` — curated by hand, and so
+     * carrying intent — rather than from document order.
+     *
+     * Each target carries its resolved predicate URI as well, because a
+     * gesture returning an object keyed by URI is the exact form and
+     * should not have to fall back to matching on a name.
+     *
+     * @returns {object[]} `{name, uri, element}` per control.
+     */
+    #targets () {
+        const targets = [];
+        const seen = new Set();
+
+        for (const uri of this.#edits) {
+            const name = termShapes(uri).local;
+            const element = this.#controls.get(name);
+
+            if (!element || seen.has(element)) continue;
+
+            seen.add(element);
+            targets.push({ name, uri, element });
+        }
+
+        // Anything else the widget found, so a gesture can still address
+        // it by URI even if `ui:edits` did not list it.
+        for (const [name, element] of this.#controls) {
+            if (seen.has(element) || WINDOW_CONTROLS.includes(name)) continue;
+
+            seen.add(element);
+            targets.push({ name, uri: element.getAttribute('property'), element });
+        }
+
+        return targets;
     }
 
     /**
