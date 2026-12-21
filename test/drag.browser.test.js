@@ -270,7 +270,7 @@ test('detach removes the wiring', async ({ page }) => {
     })).toBe(10);
 });
 
-test('a registered gesture function is used when the control names it', async ({ page }) => {
+test('a registered gesture function can be named by the caller', async ({ page }) => {
     await go(page);
 
     await page.evaluate(function () {
@@ -279,10 +279,12 @@ test('a registered gesture function is used when the control names it', async ({
             return value + (-dy) * 2;
         } });
 
-        const input = document.getElementById('drag');
-
-        input.setAttribute('implementation', '#doubleDrag');
-        window.forms.attachDrag(input, { pixelsPerStep: 10 });
+        // Named by the option, not by an attribute: `tfo:implementation`
+        // is a qualified predicate and belongs in the graph, so there is
+        // no `implementation=` attribute to read. A caller with a graph
+        // resolves the IRI itself and passes it here.
+        window.forms.attachDrag(document.getElementById('drag'),
+            { pixelsPerStep: 10, implementation: '#doubleDrag' });
     });
 
     await drag(page, 'drag', { dy: -10 });

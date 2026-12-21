@@ -21,20 +21,21 @@
  */
 
 import { FormElement } from './element.js';
-import { lookup } from './registry.js';
+import { lookup, has } from './registry.js';
 import { applyGesture, toMuNu, parametersChanged, GESTURE_TUNING }
     from './gesture.js';
 import { renderPoints } from './render.js';
 import { writeValue } from './drag.js';
 import { placeParameters } from './parameters.js';
+import { REL, TFO_REL } from './vocab.js';
+import { RDF } from './vocab.js';
 import { subjectOf } from '@methodandstructure/rdfa-utils';
 
 /**
- * The `ui:` namespace. Provisional: not yet minted at a namespace URI,
- * and expected to move into `stochastic#` once a second element shows
- * what is shared.
+ * Re-exported so a page can build the same IRIs the element reads,
+ * without re-spelling a namespace the element owns.
  */
-export const UI = 'https://vocab.methodandstructure.com/stochastic#';
+export { WIDGET, TFO, REL, TFO_REL } from './vocab.js';
 
 /**
  * The element's shadow-root markup.
@@ -71,15 +72,51 @@ const TEMPLATE = `
  * @param {string} predicate - The predicate URI.
  * @returns {string[]} The object URIs.
  */
-const objectsOf = function (graph, subject, predicate) {
+const objectsOf = function (graph, subject, predicate, base = null) {
     if (!graph || typeof graph.statementsMatching !== 'function') return [];
 
+    // Both ends resolve: `about=` comes out absolute but `content=`
+    // does not, so a subject and an object spelling the same resource
+    // can otherwise disagree. The document base is the default because
+    // every caller wants it and forgetting it fails silently.
+    const resolved = absolute(subject, base || currentBase());
+
     const statements = graph.statementsMatching(
-        graph.sym(subject), graph.sym(predicate), null
+        graph.sym(resolved), graph.sym(predicate), null
     );
 
-    return (statements || []).map((statement) =>
-        statement.object && statement.object.value).filter(Boolean);
+    return (statements || [])
+        .map((statement) => statement.object && statement.object.value)
+        .filter(Boolean)
+        .map((value) => absolute(value, base));
+};
+
+/**
+ * Resolve a possibly-relative IRI against a base.
+ *
+ * Subjects written as `about="#x"` come out absolute, but an object
+ * written as `content="#x"` can come through relative — the two spellings
+ * then fail to match, and the lookup silently finds nothing. Resolving
+ * both ends fixes that without caring which idiom the author used.
+ *
+ * @param {string} iri - The IRI as it came out of the graph.
+ * @param {?string} base - The absolute base.
+ * @returns {string} An absolute IRI where one could be formed.
+ */
+const currentBase = function () {
+    return typeof document !== 'undefined' && document.baseURI ?
+        document.baseURI : null;
+};
+
+const absolute = function (iri, base) {
+    if (!base) return iri;
+
+    try {
+        return new URL(iri, base).href;
+    }
+    catch {
+        return iri;
+    }
 };
 
 /**
@@ -90,8 +127,8 @@ const objectsOf = function (graph, subject, predicate) {
  * @param {string} predicate - The predicate URI.
  * @returns {?string} The object URI.
  */
-const objectOf = function (graph, subject, predicate) {
-    return objectsOf(graph, subject, predicate)[0] || null;
+const objectOf = function (graph, subject, predicate, base = null) {
+    return objectsOf(graph, subject, predicate, base)[0] || null;
 };
 
 /**
@@ -128,10 +165,15 @@ export class SparklineElement extends FormElement {
     #root = null;
     #polygon = null;
 
+    // The widget's three relations. `#model` is the tfo:Partial the form
+    // emits -- the same resource the dynamical model consumes. `#displays`
+    // is the *bound* display Partial, and `#order` is its
+    // tfo:parameter-list, which is also the model's: display and the
+    // substantive function take the same parameters in the same order.
+    #model = null;
     #displays = null;
-    #emits = null;
     #gesture = null;
-    #edits = [];
+    #order = [];
 
     #controls = new Map();
     #parameters = null;
@@ -181,9 +223,19 @@ export class SparklineElement extends FormElement {
      * @returns {?Function} The display implementation, or null.
      */
     get display () {
-        const iri = this.#displays;
+        const partial = this.#displays;
 
-        if (!iri || !this.graph) return null;
+        if (!partial || !this.graph) return null;
+
+        // `spv:displays` names the bound *Partial*, which carries its own
+        // arguments; the implementation is what its `tfo:function` points
+        // at. Chasing the extra hop is deliberate: it is what lets the
+        // display function share the substantive function's parameter
+        // list while binding a different subset of values.
+        const base = (this.ownerDocument || document).baseURI;
+        const iri = objectOf(this.graph, partial, TFO_REL.function, base);
+
+        if (!iri) return null;
 
         try {
             return lookup(iri);
@@ -214,31 +266,53 @@ export class SparklineElement extends FormElement {
     }
 
     /**
-     * The shape parameters as the displayed function expects them.
+     * The current argument values, in the parameter list's order.
      *
      * A function implementation is entitled to call its arguments
-     * whatever it likes; `alpha` and `beta` are the beta-binomial's
-     * names, not the graph's. `shape-parameters` names the controls in
-     * that order, so this is the one place the two vocabularies meet.
+     * whatever it likes; the graph names them by URI. Rather than
+     * translate names, this hands the display function a *sequence*
+     * matching `tfo:parameter-list` — the same order the gesture's tuple
+     * uses, because both are the one parameter set.
      *
-     * When no controls are found at all — a widget with no editable
-     * parameters — this returns the plain `parameters` object, so a
-     * display function that takes no parameters still works.
+     * Values with no control come from the graph, since a display
+     * Partial binds its own arguments: the widget window is `lo`/`hi`,
+     * which the form submits but the sparkline does not necessarily let
+     * you edit.
      *
-     * @returns {object} `alpha`/`beta` plus the raw control values.
+     * @returns {number[]} Argument values, in order.
      */
-    get shape () {
-        const parameters = this.parameters;
+    get arguments () {
+        return this.#order.map((uri) => this.#valueOf(uri));
+    }
 
-        const { alpha, beta } = this.#shapeControls({ required: false });
+    /**
+     * The current value of one parameter, from the form where possible.
+     *
+     * @param {string} uri - The parameter URI.
+     * @returns {number} Its value.
+     */
+    #valueOf (uri) {
+        const name = termShapes(uri).local;
+        const control = this.#controls.get(name);
 
-        if (!alpha || !beta) return { ...parameters };
+        if (control) return Number(control.value) || 0;
 
-        return {
-            ...parameters,
-            alpha: Number(alpha.value),
-            beta: Number(beta.value)
-        };
+        return this.#graphBound(uri);
+    }
+
+    /** @returns {?string} The model Partial URI. */
+    get model () {
+        return this.#model;
+    }
+
+    /** @returns {?string} The display Partial URI. */
+    get displays () {
+        return this.#displays;
+    }
+
+    /** @returns {?string} The gesture function URI. */
+    get gesture () {
+        return this.#gesture;
     }
 
     /**
@@ -271,10 +345,16 @@ export class SparklineElement extends FormElement {
             );
         }
 
-        this.#displays = objectOf(graph, widget, UI + 'displays');
-        this.#emits = objectOf(graph, widget, UI + 'emits');
-        this.#gesture = objectOf(graph, widget, UI + 'gesture');
-        this.#edits = objectsOf(graph, widget, UI + 'edits');
+        const base = (this.ownerDocument || document).baseURI;
+
+        this.#model = objectOf(graph, widget, REL.model, base);
+        this.#displays = objectOf(graph, widget, REL.displays, base);
+        this.#gesture = objectOf(graph, widget, REL.gesture, base);
+
+        // One ordered parameter list, read off the model Partial. It is
+        // the canonical order for both the display function and the
+        // gesture's tuple, because there is only one parameter set.
+        this.#order = this.#parameterOrder(this.#model || this.#displays);
 
         this.#findControls();
         this.#listenForChanges();
@@ -294,7 +374,7 @@ export class SparklineElement extends FormElement {
 
         const wanted = new Map();
 
-        for (const uri of this.#edits) {
+        for (const uri of this.#order) {
             const shapes = termShapes(uri);
 
             wanted.set(shapes.fragment, uri);
@@ -378,17 +458,53 @@ export class SparklineElement extends FormElement {
      * @returns {{xScale: number, yScale: number}} The scales.
      */
     get tuning () {
-        const read = function (name, fallback) {
-            const raw = this.getAttribute(name);
-            const value = raw === null ? NaN : Number(raw);
-
-            return Number.isFinite(value) && value !== 0 ? value : fallback;
-        }.bind(this);
+        // The scales are tfo:Parameter resources on the gesture function,
+        // and their *values* are statements about that same subject. No
+        // attribute: an `x-scale=` would be a second, unqualified name
+        // for something the graph already names.
+        const xScale = this.#parameterValue('gx-scale');
+        const yScale = this.#parameterValue('gy-scale');
 
         return {
-            xScale: read('x-scale', GESTURE_TUNING.xScale),
-            yScale: read('y-scale', GESTURE_TUNING.yScale)
+            xScale: Number.isFinite(xScale) && xScale !== 0 ?
+                xScale : GESTURE_TUNING.xScale,
+            yScale: Number.isFinite(yScale) && yScale !== 0 ?
+                yScale : GESTURE_TUNING.yScale
         };
+    }
+
+    /**
+     * The value of one of the gesture function's own parameters.
+     *
+     * Looks the parameter up in `tfo:parameter` by its local name
+     * (`gx-scale`), then reads the value asserted about the function
+     * subject.
+     *
+     * @param {string} name - The local name of the parameter.
+     * @returns {number} The value, or NaN when the graph is silent.
+     */
+    #parameterValue (name) {
+        const graph = this.graph;
+        const subject = this.#gesture;
+
+        if (!graph || !subject) return NaN;
+
+        const base = (this.ownerDocument || document).baseURI;
+
+        for (const parameter of objectsOf(
+            graph, subject, TFO_REL.parameter, base)) {
+
+            if (termShapes(parameter).local !== name) continue;
+
+            const statement = graph.any(
+                graph.sym(absolute(subject, base) || subject),
+                graph.sym(parameter), null
+            );
+
+            if (statement) return Number(statement.value);
+        }
+
+        return NaN;
     }
 
     /**
@@ -414,9 +530,9 @@ export class SparklineElement extends FormElement {
         // edit to `lo`/`hi` changes `n` and must redraw — and because
         // the guard is only sound if every input to the drawing is in
         // the thing being compared.
-        const shape = this.shape;
+        const args = this.arguments;
         const n = this.#supportWidth();
-        const state = { alpha: shape.alpha, beta: shape.beta, n };
+        const state = { args: args.join(','), n };
 
         if (!options.force && this.#lastRendered &&
             !parametersChanged(state, this.#lastRendered)) {
@@ -424,7 +540,7 @@ export class SparklineElement extends FormElement {
         }
 
         const points = renderPoints(
-            (k) => display(k, shape, { n }),
+            (k) => display(k, args, { n }),
             { kind: 'discrete', lo: 0, hi: n, width: 100, height: 20 }
         );
 
@@ -462,13 +578,52 @@ export class SparklineElement extends FormElement {
             return Math.floor(hi - lo);
         }
 
-        const declared = Number(this.getAttribute('n'));
+        // No `n=` attribute. The support width is a consequence of the
+        // two bounds, so when they are not in the form they come from
+        // the graph — where they are already asserted as properties of
+        // the widget's subject.
+        const graphLo = this.#graphBound('lo');
+        const graphHi = this.#graphBound('hi');
 
-        if (Number.isFinite(declared) && declared >= 0) {
-            return Math.floor(declared);
+        if (Number.isFinite(graphLo) && Number.isFinite(graphHi) &&
+            graphHi > graphLo) {
+            return Math.floor(graphHi - graphLo);
         }
 
         return 10;
+    }
+
+    /**
+     * One end of the dwell window, read from the graph.
+     *
+     * The same suffix matching as the controls, because the graph calls
+     * them `<#sbbn-lo>` and `<#sbbn-hi>` while the element thinks of them
+     * as `lo` and `hi`. The *values* are the widget's own subject, since
+     * the bounds are properties of the resource being described.
+     *
+     * @param {string} name - `lo` or `hi`.
+     * @returns {number} The bound, or NaN when the graph is silent.
+     */
+    #graphBound (name) {
+        const graph = this.graph;
+        const subject = this.widget;
+
+        if (!graph || !subject || typeof graph.each !== 'function') return NaN;
+
+        for (const [predicate] of graph.each(graph.sym(subject))) {
+            const local = termShapes(predicate.value).local;
+
+            if (local !== name && !local.endsWith('-' + name)) continue;
+
+            const statement = graph.any(
+                graph.sym(absolute(subject, currentBase()) || subject),
+                graph.sym(predicate.value), null
+            );
+
+            if (statement) return Number(statement.value);
+        }
+
+        return NaN;
     }
 
     /**
@@ -505,22 +660,20 @@ export class SparklineElement extends FormElement {
 
         if (!plot) return;
 
-        // A widget with no shape controls has nothing for a gesture to
-        // write to, so it does not grab at all. Bailing out here rather
-        // than in #onPointerMove matters: by then the pointer would be
-        // captured and the element stuck in `dragging`.
-        if (!this.#shapeControls({ required: false }).alpha) return;
+        // No editable parameter means nothing for a gesture to write to,
+        // so it does not grab at all. Bailing out here rather than in
+        // #onPointerMove matters: by then the pointer would be captured
+        // and the element stuck in `dragging`.
+        if (!this.#order.some((uri) =>
+            this.#controls.has(termShapes(uri).local))) return;
 
         this.#pointerId = event.pointerId;
         this.#origin = { x: event.clientX, y: event.clientY };
 
-        // The *shape* values, captured exactly once, here. Every move
+        // The argument values, captured exactly once, here. Every move
         // recomputes from these plus the total offset, so the result
         // cannot depend on rounding of the values written in between.
-        this.#originParameters = {
-            alpha: this.shape.alpha,
-            beta: this.shape.beta
-        };
+        this.#originParameters = this.arguments;
 
         plot.setPointerCapture?.(event.pointerId);
         this.setAttribute('dragging', '');
@@ -533,59 +686,72 @@ export class SparklineElement extends FormElement {
     }
 
     /**
-     * The controls carrying the shape parameters, in the order the
-     * gesture needs them.
+     * The widget's parameter URIs, in canonical order.
      *
-     * This is the *display* side only. The graph names parameters by URI
-     * — `<#bn-alpha>`, say, whose local name is `bn-alpha` — while a
-     * display function is entitled to call its argument whatever it
-     * likes. Something has to bridge that.
+     * Read from `tfo:parameter-list` on the Partial, which is the
+     * ontology's own mechanism for a sequential invocation method — no
+     * invented ordering, and no attribute to override it. A widget whose
+     * Partial omits the list falls back to its `tfo:parameter`
+     * assertions, ordered by document order, since an unordered set is
+     * better than nothing.
      *
-     * The gesture path no longer needs this: a gesture returns its
-     * parameters keyed by predicate URI, and `placeParameters` finds the
-     * controls directly. Only the display function still wants named
-     * arguments, because it is called once per sample.
-     *
-     * The convention is the authoring order of `ui:edits`, which is
-     * curated by hand and so carries intent. A widget may override it
-     * with a `shape-parameters=` attribute naming the local names
-     * explicitly.
-     *
-     * @param {object} [options] - Lookup options.
-     * @param {boolean} [options.required=true] - Throw when the two
-     *   controls are not there. Rendering wants a quiet answer rather
-     *   than an exception, since a widget may legitimately have no
-     *   editable parameters.
-     * @returns {{alpha: Element, beta: Element, names: string[]}}
-     *   The controls.
-     * @throws {TypeError} When the widget does not name two usable
-     *   shape parameters and `required` is set.
+     * @param {?string} subject - The Partial to read.
+     * @returns {string[]} Parameter URIs.
      */
-    #shapeControls (options = {}) {
-        const required = options.required ?? true;
-        const declared = (this.getAttribute('shape-parameters') || '')
-            .trim().split(/\s+/).filter(Boolean);
+    #parameterOrder (subject) {
+        const graph = this.graph;
 
-        const names = declared.length ? declared :
-            this.#edits.map((uri) => termShapes(uri).local)
-                .filter((name) => this.#controls.has(name));
+        if (!subject || !graph) return [];
 
-        const alpha = this.#controls.get(names[0]);
-        const beta = this.#controls.get(names[1]);
+        const base = (this.ownerDocument || document).baseURI;
+        const listed = objectOf(graph, subject, TFO_REL.parameterList, base);
 
-        if (!required) return { alpha, beta, names: names.slice(0, 2) };
+        if (listed) {
+            const sequence = this.#readList(listed);
 
-        if (names.length < 2 || !alpha || !beta) {
-            throw new TypeError(
-                '<' + this.localName + '> needs two shape parameters to ' +
-                'drive with a gesture; the controls present are ' +
-                JSON.stringify([...this.#controls.keys()]) +
-                '. Set shape-parameters="alpha-name beta-name" to say ' +
-                'which is which.'
-            );
+            if (sequence.length) return sequence;
         }
 
-        return { alpha, beta, names: names.slice(0, 2) };
+        return objectsOf(graph, subject, TFO_REL.parameter, base);
+    }
+
+    /**
+     * Walk an `rdf:List` by hand.
+     *
+     * rdflib's own `list()` helper wants a store-internal `rdfFactory`
+     * that a graph read out of RDFa does not carry, so this follows
+     * `rdf:first`/`rdf:rest` directly. It is six lines and has no
+     * dependency on how rdflib happens to be wired.
+     *
+     * @param {string} head - The list head.
+     * @returns {string[]} The members, in order.
+     */
+    #readList (head) {
+        const graph = this.graph;
+        const first = graph.sym(RDF + 'first');
+        const rest = graph.sym(RDF + 'rest');
+        const nil = RDF + 'nil';
+        const members = [];
+
+        let node = head;
+        let guard = 0;
+
+        while (node && node !== nil && guard < 1000) {
+            const member = graph.any(
+                graph.sym(absolute(node, currentBase()) || node), first, null
+            );
+
+            if (member && member.value) members.push(member.value);
+
+            const next = graph.any(
+                graph.sym(absolute(node, currentBase()) || node), rest, null
+            );
+
+            node = next && next.value;
+            guard += 1;
+        }
+
+        return members;
     }
 
     /**
@@ -611,7 +777,8 @@ export class SparklineElement extends FormElement {
         // element's job, not the function's -- which is what lets a
         // gesture written for one widget drive another.
         const next = gesture({
-            ...this.#originParameters,
+            arguments: this.#originParameters || [],
+            parameters: this.#parametersByURI(this.#originParameters),
             dx: event.clientX - this.#origin.x,
             dy: event.clientY - this.#origin.y
         }, this.tuning);
@@ -666,7 +833,7 @@ export class SparklineElement extends FormElement {
         const targets = [];
         const seen = new Set();
 
-        for (const uri of this.#edits) {
+        for (const uri of this.#order) {
             const name = termShapes(uri).local;
             const element = this.#controls.get(name);
 
@@ -689,6 +856,26 @@ export class SparklineElement extends FormElement {
     }
 
     /**
+     * The origin arguments, keyed by parameter URI.
+     *
+     * The gesture receives both shapes of the same information: a tuple
+     * for positional use, and a URI-keyed object for gestures that
+     * prefer to address a parameter by name. It may return either.
+     *
+     * @param {?number[]} values - Argument values in canonical order.
+     * @returns {object} URI → value.
+     */
+    #parametersByURI (values) {
+        const byURI = {};
+
+        (values || []).forEach((value, index) => {
+            if (this.#order[index]) byURI[this.#order[index]] = value;
+        });
+
+        return byURI;
+    }
+
+    /**
      * The gesture function for this widget.
      *
      * A registered `ui:gesture` implementation is used when there is
@@ -700,20 +887,56 @@ export class SparklineElement extends FormElement {
      *   parameter object.
      */
     #resolveGesture () {
-        if (this.#gesture) {
-            try {
-                const registered = lookup(this.#gesture);
+        const registered = this.#gestureImplementation();
 
-                return (parameters, tuning) =>
-                    registered(parameters, tuning);
-            }
-            catch {
-                // Fall through to the built-in below.
-            }
+        if (registered) {
+            return (input, tuning) => registered(input, tuning);
         }
 
-        return (parameters, tuning) =>
-            applyGesture(parameters, tuning);
+        return (input, tuning) => {
+            // The built-in is the beta-binomial transform, which reads
+            // the argument tuple positionally. A widget with a different
+            // parameter order needs its own registered gesture.
+            const [lo, hi, alpha, beta] = input.arguments;
+
+            const next = applyGesture(
+                { alpha, beta, dx: input.dx, dy: input.dy }, tuning
+            );
+
+            return [lo, hi, next.alpha, next.beta];
+        };
+    }
+
+    /**
+     * The registered gesture implementation, if there is one.
+     *
+     * `spv:gesture` names a `tfo:Function`, and the page registers the
+     * *implementation* its `tfo:implementation` points at — so this
+     * chases that hop rather than looking up the function itself.
+     * Falling back to the function URI as a key would be a silent
+     * mismatch, since the registry holds implementations.
+     *
+     * @returns {?Function} The implementation, or null.
+     */
+    #gestureImplementation () {
+        const graph = this.graph;
+        const functionIRI = this.#gesture;
+
+        if (!graph || !functionIRI) return null;
+
+        const base = (this.ownerDocument || document).baseURI;
+        const implementation = objectOf(
+            graph, functionIRI, TFO_REL.implementation, base
+        );
+
+        // The function URI is a legitimate key too, for a page that
+        // registers the function itself rather than naming an
+        // implementation resource.
+        for (const key of [implementation, functionIRI]) {
+            if (key && has(key)) return lookup(key);
+        }
+
+        return null;
     }
 
     /**

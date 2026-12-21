@@ -47,17 +47,22 @@ const lchoose = (n, k) =>
 /**
  * The beta-binomial PMF.
  *
- * Called as `display(k, parameters, context)`, where `context.n` is
- * the width of the support.
+ * Called as `display(k, args, context)`, where `args` is a *tuple* in
+ * the canonical `tfo:parameter-list` order — `[lo, hi, alpha, beta]` —
+ * not an object. That is deliberate: the display function shares its
+ * parameter list with the substantive function, so a tuple is the
+ * honest signature. `context.n` is the support width, derived from the
+ * bound window.
  *
  * @param {number} k - The number of successes.
- * @param {object} parameters - alpha and beta.
+ * @param {number[]} args - Parameter values in canonical order.
  * @param {object} context - `{n}`: the trial count.
  * @returns {number} The probability of exactly k successes.
  */
-function betaBinomialPMF (k, parameters, context = {}) {
-    const alpha = Number(parameters.alpha);
-    const beta = Number(parameters.beta);
+function betaBinomialPMF (k, args = [], context = {}) {
+    // lo, hi, alpha, beta
+    const alpha = Number(args[2]);
+    const beta = Number(args[3]);
     const n = Number(context.n ?? 10);
 
     if (!(alpha > 0) || !(beta > 0) || k < 0 || k > n) return 0;
@@ -71,8 +76,37 @@ function betaBinomialPMF (k, parameters, context = {}) {
 
 window.betaBinomialPMF = betaBinomialPMF;
 
+/**
+ * The gesture: pointer offsets into a new parameter setting.
+ *
+ * Returns a *URI-keyed object* rather than a tuple, to exercise the
+ * exact placement path — the subject being implicit, the keys being
+ * predicate URIs. It delegates the maths to the element's own
+ * `applyGesture`, which is what a real widget would do when it agrees
+ * with the built-in beta-binomial transform but wants to address its
+ * parameters by URI.
+ *
+ * @param {object} input - `{arguments, parameters, dx, dy}`.
+ * @param {object} tuning - The scales, as tfo:Parameter values.
+ * @returns {object} Parameter URI → value.
+ */
+function pointerToParameters (input, tuning = {}) {
+    const alpha = Number(input.parameters['https://example.com/forms#alpha']);
+    const beta = Number(input.parameters['https://example.com/forms#beta']);
+
+    const next = window.forms.applyGesture(
+        { alpha, beta, dx: input.dx, dy: input.dy }, tuning
+    );
+
+    return {
+        'https://example.com/forms#alpha': next.alpha,
+        'https://example.com/forms#beta': next.beta
+    };
+}
+
 forms.register({
-    'https://example.com/forms#sparklinePMF': betaBinomialPMF
+    'https://example.com/forms#sparklinePMF': betaBinomialPMF,
+    'https://example.com/forms#pointerToParameters': pointerToParameters
 });
 
 /**
@@ -88,8 +122,12 @@ window.__spark = function (id) {
         setUp: element.isSetUp,
         points: element.polygon && element.polygon.getAttribute('points'),
         parameters: element.parameters,
+        arguments: element.arguments,
         display: Boolean(element.display),
         widget: element.widget,
+        model: element.model,
+        displays: element.displays,
+        gesture: element.gesture,
         tuning: element.tuning,
         polygonCount: element.shadowRoot
             ? element.shadowRoot.querySelectorAll('polygon').length : 0

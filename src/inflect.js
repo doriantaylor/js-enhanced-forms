@@ -91,20 +91,26 @@ export const isSingular = function (value) {
 export class InflectElement extends ElementBase {
     #listening = false;
 
+    #setUp = false;
+
     /**
      * Has `setup()` completed?
      *
-     * Kept for API parity with the rest of the package, so a driver can
-     * treat every element the same way.
+     * A member rather than a `set-up` attribute: the getter is already
+     * the interface a driver reads, and mirroring it into markup would
+     * be a second name for one fact — exactly the redundancy the symbol
+     * discipline exists to prevent.
      *
      * @returns {boolean} True once setup has run.
      */
     get isSetUp () {
-        return this.hasAttribute('set-up');
+        return this.#setUp;
     }
 
     /** No graph to reset; here for API parity. */
-    reset () {}
+    reset () {
+        this.#setUp = false;
+    }
 
     /**
      * The control whose value governs the inflection.
@@ -162,8 +168,6 @@ export class InflectElement extends ElementBase {
             fragment.toggleAttribute('hidden', singular);
         }
 
-        this.toggleAttribute('plural', !singular);
-
         return singular;
     }
 
@@ -207,7 +211,7 @@ export class InflectElement extends ElementBase {
      */
     setup () {
         this.inflect();
-        this.setAttribute('set-up', '');
+        this.#setUp = true;
     }
 }
 
