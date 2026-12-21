@@ -230,10 +230,12 @@ test('a horizontal drag moves the mean and leaves the concentration alone', asyn
         return window.__spark('spark');
     });
 
-    const alpha = after.parameters['bn-alpha'];
-    const beta = after.parameters['bn-beta'];
+    // The argument tuple is `[lo, hi, alpha, beta]`.
+    const [, , alpha, beta] = after.arguments;
 
-    // 100px at xScale 200 is +0.5 in mu; nu is untouched.
+    // 100px at the graph's xScale of 200 is +0.5 in mu; nu is untouched,
+    // because the gesture writes a tuple and the placement is positional
+    // -- so a horizontal drag cannot disturb the concentration.
     expect(alpha + beta).toBeCloseTo(4, 2);
     expect(alpha / (alpha + beta)).toBeCloseTo(0.75, 2);
     expect(errors).toEqual([]);
@@ -248,10 +250,10 @@ test('a vertical drag moves the concentration and leaves the mean alone', async 
         return window.__spark('spark');
     });
 
-    const alpha = after.parameters['bn-alpha'];
-    const beta = after.parameters['bn-beta'];
+    const [, , alpha, beta] = after.arguments;
 
-    // 50px at yScale 25 is +2 in nu, from the grab value of 4.
+    // 50px at the graph's yScale of 25 is +2 in nu, from the grab value
+    // of 4.
     expect(alpha + beta).toBeCloseTo(6, 2);
     expect(alpha / (alpha + beta)).toBeCloseTo(0.5, 2);
 });
@@ -316,6 +318,8 @@ test('the tuning is read from the widget, not baked in', async ({ page }) => {
         return window.__spark('spark').tuning;
     });
 
+    // The scales are tfo:Parameter values read from the graph, not
+    // attributes on the element and not constants in the code.
     expect(tuning).toEqual({ xScale: 200, yScale: 25 });
 
     // And it is honoured: the same drag at a doubled xScale moves half
@@ -326,21 +330,40 @@ test('the tuning is read from the widget, not baked in', async ({ page }) => {
     await drag(page, { dx: 20 });
 
     const atDefault = await page.evaluate(function () {
-        return window.__spark('spark').parameters['bn-alpha'];
+        return window.__spark('spark').arguments[2];
     });
 
     await page.reload();
     await page.waitForFunction('window.__ready === true');
 
+    // Re-assert the scale in the graph, since that is where it lives. An
+    // `x-scale=` attribute has no effect by design: it would be a second
+    // unqualified name for a value that already has a qualified one.
     await page.evaluate(function () {
-        document.getElementById('spark').setAttribute('x-scale', '400');
+        const graph = window.forms.extract(document);
+
+        // Absolute, because that is how the subject actually appears in
+        // the graph: `about=` resolves against the document base, and a
+        // relative IRI here would add a *second*, unrelated node.
+        const subject = new URL('#sparkline-parameters',
+            document.baseURI).href;
+        const predicate = 'https://example.com/forms#gx-scale';
+
+        graph.removeMatches(graph.sym(subject), graph.sym(predicate), null);
+        graph.add(graph.sym(subject), graph.sym(predicate),
+            graph.literal('400',
+                graph.sym('http://www.w3.org/2001/XMLSchema#decimal')));
+
+        window.forms.attach(document.getElementById('spark-form'), graph);
     });
 
-    await attach(page);
+    // No further attach() call: that would re-extract the document and
+    // throw the mutated graph away, which would test the fixture rather
+    // than the scale.
     await drag(page, { dx: 20 });
 
     const atDoubled = await page.evaluate(function () {
-        return window.__spark('spark').parameters['bn-alpha'];
+        return window.__spark('spark').arguments[2];
     });
 
     // Half the mu shift, so alpha moves half as far from where it

@@ -186,8 +186,11 @@ export const writeValue = function (input, value) {
  * @param {object} [options] - Wiring options.
  * @param {number} [options.pixelsPerStep=10] - Travel per step under
  *   the default gesture.
- * @param {?string} [options.implementation] - The gesture IRI to use;
- *   read from the control's `implementation=` attribute otherwise.
+ * @param {?string} [options.implementation] - The gesture IRI to use,
+ *   overriding the graph. The normal source is the control's
+ *   `tfo:implementation` quad, resolved from the form's graph — there is
+ *   no `implementation=` attribute, because the predicate already exists
+ *   and inventing a second name for it would be a symbol to maintain.
  * @param {object} [options.tuning] - Passed to a resolved gesture.
  * @returns {{input: Element, detach: Function}} A handle.
  * @throws {TypeError} When the element is not a draggable control, or
@@ -210,8 +213,7 @@ export const attachDrag = function (input, options = {}) {
     // The resolved gesture, if the page registered one for this
     // control. Resolution goes through the registry by IRI, so the
     // markup carries a reference and never code.
-    const implementationIRI = options.implementation ??
-        (input.getAttribute('implementation') || null);
+    const implementationIRI = options.implementation || null;
 
     const gesture = implementationIRI && has(implementationIRI) ?
         lookup(implementationIRI) : null;

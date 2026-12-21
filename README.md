@@ -48,31 +48,49 @@ as well as a constraint and partial application:
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> <#sbbn-hi> <#sbbn-lo> ) ;
   tfo:implementation <#BBNPMF> .
 
-# Pointer deltas -> (alpha, beta). Unlike the two above, its output is a
-# parameter setting rather than a probability. Its tuning parameters are
-# NOT here: they are declared on the widget below, because the tuning
-# depends on the widget's rendered size, which is a widget concern and
-# not a property of the function.
+# Pointer deltas -> a parameter setting. Its result is either a tuple
+# matching the display function's tfo:parameter-list, or an object keyed
+# by parameter URI; it only ever runs in the one context. Its tuning
+# parameters are ordinary tfo:Parameters here, not constants in the code.
 <#sparkline-parameters> a tfo:Function ;
-  tfo:parameter <#bn-alpha>, <#bn-beta> ;
+  tfo:parameter <#bn-alpha>, <#bn-beta>, <#gx-scale>, <#gy-scale> ;
   tfo:parameter-list ( <#bn-alpha> <#bn-beta> ) ;
   tfo:implementation <#pointerToParameters> .
 
-# The widget: what to display, what to send downstream, how to turn
-# gestures into parameters, and which parameters it owns. The ui:
-# namespace is provisional -- see the note below.
-<#dwell-time-sparkline> a ui:Widget ;
-  ui:displays <#beta-binomial-pmf> ;
-  ui:emits <#beta-binomial-shifted-cdf> ;
-  ui:gesture <#sparkline-parameters> ;
-  ui:edits <#bn-alpha>, <#bn-beta> ;
-  ui:narrows <#bn-alpha>, <#bn-beta> ;
-  tfo:parameter <#gx-scale>, <#gy-scale> .
+# The model Partial: the ONE parameter set. What the form emits and what
+# the dynamical model consumes are the same resource, which is why the
+# widget does not need a separate list of the parameters it owns.
+<#dwell-time> a tfo:Partial ;
+  tfo:function <#beta-binomial-hazard> ;
+  tfo:parameter <#sbbn-lo>, <#sbbn-hi>, <#bn-alpha>, <#bn-beta> ;
+  tfo:parameter-list ( <#sbbn-lo> <#sbbn-hi> <#bn-alpha> <#bn-beta> ) .
+
+# The display Partial: the SAME parameters, in the same order, with the
+# window bound here because the sparkline draws it. Display and substance
+# cannot disagree about the parameter set, only about which values they
+# have bound.
+<#display> a tfo:Partial ;
+  tfo:function <#beta-binomial-pmf> ;
+  tfo:parameter <#sbbn-lo>, <#sbbn-hi>, <#bn-alpha>, <#bn-beta> ;
+  tfo:parameter-list ( <#sbbn-lo> <#sbbn-hi> <#bn-alpha> <#bn-beta> ) ;
+  <#sbbn-lo> 20 ;
+  <#sbbn-hi> 24 .
+
+# The widget: three relations, not six. `model` names the Partial the
+# form emits; `displays` names the bound display Partial; `gesture` names
+# the coordinate transform. The spv: namespace is provisional -- see the
+# note below.
+<#dwell-time-sparkline> a spv:Widget ;
+  spv:model <#dwell-time> ;
+  spv:displays <#display> ;
+  spv:gesture <#sparkline-parameters> .
 
 # The widget keeps both shape parameters at or above 1. This is the
 # bathtub narrowing above, bound to the parameters it applies to; the
 # canonical ranges on those parameters are untouched, so the same
-# parameters remain valid for any other consumer.
+# parameters remain valid for any other consumer. Note this is the
+# whole of the narrowing: there is no `narrows` property, because a
+# SHACL restriction already says it.
 <#bathtub-avoidance> a sh:NodeShape ;
   sh:targetNode <#dwell-time> ;
   sh:property [

@@ -1,75 +1,140 @@
 <!DOCTYPE html>
 <html lang="en"
-      prefix="tfo: http://vocab.methodandstructure.com/transformation#
+      prefix="tfo: https://vocab.methodandstructure.com/transformation#
               xsd: http://www.w3.org/2001/XMLSchema#
-              ui: https://vocab.methodandstructure.com/stochastic#">
+              spv: https://vocab.methodandstructure.com/stochastic#">
 <head>
 <meta charset="utf-8">
 <title>sparkline fixture</title>
 </head>
 <body>
 <!--
-    The dwell-time case, with the widget described in RDFa rather than
-    in JavaScript.
+    The architecture, as the author settled it.
 
-    Prefixes are declared on `<html>`, because RDFa prefix scope is the
-    subtree of the declaring element: a declaration on one sibling is
-    invisible to the other. The `ui:` prefix is bound to `stochastic#`,
-    the provisional home the README names, so the element's `UI`
-    constant and this fixture agree. That namespace is a placeholder
-    rather than a minted vocabulary, which is why the element reads the
-    *resolved* URI rather than assuming one.
+    There is ONE parameter set. `#dwell-time` is the tfo:Partial the form
+    emits — the same resource the dynamical model consumes — and its
+    tfo:parameter-list is the canonical order. `#display` is the display
+    Partial, taking the *same* parameters in the *same* order; it binds
+    its own window (lo/hi) because the sparkline draws it rather than
+    asking for it. `#sparkline-parameters` is the gesture, and it only
+    ever runs in the one context.
+
+    Note what is absent: no `ui:` prefix, no ordering attribute, no
+    x-scale/y-scale attributes, no `n`. The scales are ordinary
+    tfo:Parameter resources on the gesture function.
 -->
-<div id="definitions" about="#dwell-time" typeof="tfo:Partial">
-  <meta property="#sbbn-lo" datatype="xsd:integer" content="10">
-  <meta property="#sbbn-hi" datatype="xsd:integer" content="20">
-  <meta property="#bn-alpha" datatype="xsd:decimal" content="2.0">
-  <meta property="#bn-beta" datatype="xsd:decimal" content="2.0">
+
+<!-- The model Partial: what the form submits and the model consumes. -->
+<div id="model-def" about="#dwell-time" typeof="tfo:Partial">
+  <meta property="tfo:function"
+        content="https://example.com/forms#hazard">
+  <span property="tfo:parameter-list"
+        content="https://example.com/forms#param-list"></span>
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#lo">
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#hi">
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#alpha">
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#beta">
 </div>
 
 <!--
-    The widget itself. `ui:displays`, `ui:gesture` and `ui:edits` are
-    asserted here, and the element resolves them out of the extracted
-    graph. The function IRIs are absolute, so the registry lookup needs
-    no base to resolve them.
+    The canonical order. An rdf:List, because tfo:parameter-list ranges
+    over tfo:ParameterList, which is a container of tfo:Parameter.
 -->
-<span id="widget-def" about="#dwell-time-sparkline" typeof="ui:Widget">
-  <meta property="ui:displays"
+<div about="https://example.com/forms#param-list" typeof="tfo:ParameterList">
+  <meta property="rdf:first" content="https://example.com/forms#lo">
+  <span property="rdf:rest"
+        content="https://example.com/forms#param-list-2"></span>
+</div>
+
+<div about="https://example.com/forms#param-list-2" typeof="tfo:ParameterList">
+  <meta property="rdf:first" content="https://example.com/forms#hi">
+  <span property="rdf:rest"
+        content="https://example.com/forms#param-list-3"></span>
+</div>
+
+<div about="https://example.com/forms#param-list-3" typeof="tfo:ParameterList">
+  <meta property="rdf:first" content="https://example.com/forms#alpha">
+  <span property="rdf:rest"
+        content="https://example.com/forms#param-list-4"></span>
+</div>
+
+<div about="https://example.com/forms#param-list-4" typeof="tfo:ParameterList">
+  <meta property="rdf:first" content="https://example.com/forms#beta">
+  <meta property="rdf:rest" content="https://www.w3.org/1999/02/22-rdf-syntax-ns#nil">
+</div>
+
+<!--
+    The display Partial: the SAME parameters, same order, with the window
+    bound here because the sparkline draws it.
+-->
+<div id="display-def" about="#display" typeof="tfo:Partial">
+  <meta property="tfo:function"
         content="https://example.com/forms#sparklinePMF">
-  <meta property="ui:gesture"
-        content="https://example.com/forms#sparklineGesture">
-  <meta property="ui:edits"
-        content="https://example.com/forms#bn-alpha">
-  <meta property="ui:edits"
-        content="https://example.com/forms#bn-beta">
+  <span property="tfo:parameter-list"
+        content="https://example.com/forms#param-list"></span>
+  <meta property="https://example.com/forms#lo"
+        datatype="xsd:integer" content="10">
+  <meta property="https://example.com/forms#hi"
+        datatype="xsd:integer" content="20">
+</div>
+
+<!--
+    The gesture function, with its tuning as ordinary tfo:Parameters.
+    Nothing here is byte-oriented: the argument is a tuple of parameter
+    values and the result is a tuple of the same.
+-->
+<div id="gesture-def" about="#sparkline-parameters" typeof="tfo:Function">
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#gx-scale">
+  <meta property="tfo:parameter"
+        content="https://example.com/forms#gy-scale">
+  <meta property="tfo:implementation"
+        content="https://example.com/forms#pointerToParameters">
+</div>
+
+<div about="#sparkline-parameters">
+  <meta property="https://example.com/forms#gx-scale"
+        datatype="xsd:decimal" content="200">
+  <meta property="https://example.com/forms#gy-scale"
+        datatype="xsd:decimal" content="25">
+</div>
+
+<!-- The widget: three relations, not six. -->
+<span id="widget-def" about="#dwell-time-sparkline" typeof="spv:Widget">
+  <meta property="spv:model" content="#dwell-time">
+  <meta property="spv:displays" content="#display">
+  <meta property="spv:gesture" content="#sparkline-parameters">
 </span>
 
 <form id="spark-form">
   <p>The state will remain on between
-    <input type="number" id="in-lo" property="#sbbn-lo"
+    <input type="number" id="in-lo" property="#lo"
            datatype="xsd:integer" value="10"> and
-    <input type="number" id="in-hi" property="#sbbn-hi"
+    <input type="number" id="in-hi" property="#hi"
            datatype="xsd:integer" value="20"> weeks.</p>
 
-  <ml-sparkline id="spark" about="#dwell-time-sparkline"
-                lo="10" hi="20" x-scale="200" y-scale="25"
-                shape-parameters="bn-alpha bn-beta">
-    <input type="number" id="in-alpha" property="#bn-alpha"
+  <!--
+      No x-scale, y-scale, lo, hi, n or shape-parameters. Every one of
+      those is a graph fact, and mirroring it into an attribute would be
+      a second unqualified name for something that already has a
+      qualified one.
+  -->
+  <ml-sparkline id="spark" about="#dwell-time-sparkline">
+    <input type="number" id="in-alpha" property="#alpha"
            datatype="xsd:decimal" step="0.01" min="1" value="2.0">
-    <input type="number" id="in-beta" property="#bn-beta"
+    <input type="number" id="in-beta" property="#beta"
            datatype="xsd:decimal" step="0.01" min="1" value="2.0">
   </ml-sparkline>
 </form>
 
-<!--
-    A second instance whose displayed function is unregistered, to
-    prove the element does not depend on any particular distribution
-    being present.
--->
+<!-- A widget whose display Partial names no function: renders nothing. -->
 <form id="bare-form">
-  <ml-sparkline id="bare" about="#unregistered-widget"
-                n="6">
-    <input type="number" id="bare-alpha" property="#bn-alpha" value="2.0">
+  <ml-sparkline id="bare" about="#unregistered-widget">
+    <input type="number" id="bare-alpha" property="#alpha" value="2.0">
   </ml-sparkline>
 </form>
 
