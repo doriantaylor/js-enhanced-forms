@@ -17,6 +17,10 @@ export { FormElement, NoFormGraphError } from './element.js';
 
 export { SparklineElement, SPARKLINE_PARAMETERS } from './sparkline.js';
 
+export { InflectElement, INFLECT_SELECTOR, isSingular } from './inflect.js';
+
+export { placeParameters } from './parameters.js';
+
 export { processForm } from './process.js';
 
 export { applyGesture, toMuNu, toAlphaBeta, roundParameters,
