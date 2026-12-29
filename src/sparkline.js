@@ -35,7 +35,7 @@ import { subjectOf } from '@methodandstructure/rdfa-utils';
  * Re-exported so a page can build the same IRIs the element reads,
  * without re-spelling a namespace the element owns.
  */
-export { WIDGET, TFO, REL, TFO_REL } from './vocab.js';
+export { IIVV, TFO, REL, TFO_REL } from './vocab.js';
 
 /**
  * The element's shadow-root markup.
@@ -347,9 +347,14 @@ export class SparklineElement extends FormElement {
 
         const base = (this.ownerDocument || document).baseURI;
 
-        this.#model = objectOf(graph, widget, REL.model, base);
-        this.#displays = objectOf(graph, widget, REL.displays, base);
-        this.#gesture = objectOf(graph, widget, REL.gesture, base);
+        // `iivv:subject` is the function the view is *of* -- for a
+        // FunctionView a tfo:Function or tfo:Partial, and the Partial is
+        // the parametrization the form emits. `iivv:display` is the
+        // function that draws it. `iivv:input` is the one that reads
+        // pointer input, which this package calls the gesture.
+        this.#model = objectOf(graph, widget, REL.subject, base);
+        this.#displays = objectOf(graph, widget, REL.display, base);
+        this.#gesture = objectOf(graph, widget, REL.input, base);
 
         // One ordered parameter list, read off the model Partial. It is
         // the canonical order for both the display function and the
