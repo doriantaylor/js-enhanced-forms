@@ -168,7 +168,7 @@ test('the add button mints a row and a membership statement', async ({ page }) =
 });
 
 test('a filled-in new row submits its fields', async ({ page }) => {
-    const base = await go(page);
+    await go(page);
 
     const identity = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll('#the-list button')];
@@ -376,4 +376,162 @@ test('the three failure modes are distinct', async ({ page }) => {
     });
 
     expect(new Set(kinds).size).toBe(3);
+});
+
+test('a re-render keeps unsaved work and removed rows stay removed', async ({ page }) => {
+    // Review finding: render() rebuilt from the graph alone, so a graph
+    // refresh silently threw away a row the user had added and typed
+    // into, and resurrected a row the user had removed beside its own
+    // deletion expressions.
+    const base = await go(page);
+
+    const out = await page.evaluate(() => {
+        // Add a row, fill it in, and remove a different row.
+        const buttons = [...document.querySelectorAll('#the-list button')];
+
+        buttons[buttons.length - 1].click();
+
+        const control = window.forms.controlItem(
+            document.getElementById('the-list'));
+        const rows = [...document.querySelectorAll('#the-list li')]
+            .filter((item) => item !== control);
+        const addedRow = rows[rows.length - 1];
+        const inputs = [...addedRow.querySelectorAll('input')]
+            .filter((input) => input.type !== 'hidden');
+
+        inputs[0].value = 'kept';
+        inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+
+        const added = addedRow.getAttribute('data-member');
+        const origin = document.baseURI.replace(/#.*$/, '');
+
+        rows[0].querySelector('button').click();
+
+        window.__rerender();
+
+        const after = window.__list();
+
+        return {
+            added,
+            members: after.members,
+            addedFields: after.rows
+                .find((row) => row.fields.some((field) =>
+                    field.name && field.name.startsWith(
+                        '= ' + added.replace(origin + '#', 'pg:'))))
+                ?.fields,
+            deletions: after.deletions
+        };
+    });
+
+    // The added row survived, with what was typed into it.
+    expect(out.members).toContain(out.added);
+    expect(out.addedFields[0].value).toBe('kept');
+
+    // The removed row did not come back, and its deletion expressions
+    // are still queued.
+    expect(out.members).toEqual([
+        base + '#obs-2', base + '#obs-3', out.added
+    ]);
+    expect(out.deletions).toHaveLength(1);
+    expect(out.deletions[0].row).toBe(base + '#obs-1');
+});
+
+test('removing an edited row deletes what the graph holds', async ({ page }) => {
+    // Review finding: the deletion was built from the control's live
+    // value, so editing a field and then removing the row emitted a
+    // deletion of a value that was never in the store — which
+    // Delta.apply drops silently, orphaning the stored statement.
+    const base = await go(page);
+
+    const out = await page.evaluate(() => {
+        // Type a new value into row 1's integer field, then remove it.
+        window.__type(0, 1, '999');
+
+        const rows = [...document.querySelectorAll('#the-list li')];
+
+        rows[0].querySelector('button').click();
+
+        const delta = window.__submit();
+
+        return {
+            names: window.__list().deletions[0].fields
+                .map((field) => field.name + ' = ' + field.value),
+            deletions: delta.deletions,
+            after: delta.after
+        };
+    });
+
+    // The deletion names the stored value, not the edited one, so each
+    // one actually matches.
+    expect(out.names).toContain(
+        '- pg:obs-1 qb:value ^xsd:integer = 10');
+    expect(out.names).not.toContain(
+        '- pg:obs-1 qb:value ^xsd:integer = 999');
+
+    for (const gone of [
+        base + '#obs-1 ' + QB + 'value "10"^^' + XSD + 'integer',
+        base + '#obs-1 ' + EX + 'label "first"@en',
+        base + '#observations ' + RDFS + 'member ' + base + '#obs-1'
+    ]) {
+        expect(out.after).not.toContain(gone);
+    }
+});
+
+test('clearing a seeded field submits the clear', async ({ page }) => {
+    // Review finding: the empty-field guard disabled every empty
+    // control, including a seeded one the user had deliberately
+    // cleared, so the clear was silently swallowed.
+    const base = await go(page);
+
+    const out = await page.evaluate(() => {
+        // Clear row 1's label, which the graph seeded with "first".
+        window.__type(0, 0, '');
+
+        const field = [...document.querySelectorAll('#the-list li')][0]
+            .querySelector('input');
+
+        const result = window.__submit();
+
+        return {
+            disabled: field.hasAttribute('disabled'),
+            deletions: result.deletions
+        };
+    });
+
+    expect(out.disabled).toBe(false);
+    expect(out.deletions).toContain(
+        base + '#obs-1 ' + EX + 'label ?wildcard'
+    );
+});
+
+test('an unresolved membership prefix fails loudly', async ({ page }) => {
+    // Review finding: an undeclared prefix was passed through verbatim,
+    // so the list rendered nothing at all with no error — a typo
+    // looked like an empty collection.
+    await go(page);
+
+    const result = await page.evaluate(() => window.__build(
+        '<ml-list id="bad-4" about="#data-view"><ul><li>' +
+        '<template rel="myns:member"><input property="ex:label">' +
+        '</template><button>+</button></li></ul></ml-list>',
+        document.getElementById('data').outerHTML
+    ));
+
+    expect(result.error.name).toBe('UnresolvedTermError');
+    expect(result.error.message).toContain('myns:member');
+});
+
+test('a membership rel= naming several predicates is refused', async ({ page }) => {
+    await go(page);
+
+    const result = await page.evaluate(() => window.__build(
+        '<ml-list id="bad-5" about="#data-view"><ul><li>' +
+        '<template rel="rdfs:member ex:other">' +
+        '<input property="ex:label"></template>' +
+        '<button>+</button></li></ul></ml-list>',
+        document.getElementById('data').outerHTML
+    ));
+
+    expect(result.error.name).toBe('TypeError');
+    expect(result.error.message).toContain('one predicate');
 });
