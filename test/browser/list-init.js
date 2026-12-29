@@ -220,6 +220,13 @@ window.__seedBnode = function () {
 };
 
 /**
+ * Re-render the list, as a graph refresh would.
+ */
+window.__rerender = function () {
+    list.render();
+};
+
+/**
  * The document base, for building IRIs the way the page does.
  *
  * @returns {string} The base URI.

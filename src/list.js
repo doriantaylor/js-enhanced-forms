@@ -48,8 +48,9 @@
 
 import { FormElement } from './element.js';
 import { REL } from './vocab.js';
-import { expandFields, buildNameExpression, fieldSpec, renderTerm }
-    from './fields.js';
+import { UnresolvedTermError } from '@methodandstructure/rdfa-utils';
+import { expandFields, buildNameExpression, fieldSpec, renderTerm,
+    seedValue } from './fields.js';
 import { formPrefixes } from './attach.js';
 import { subjectOf } from '@methodandstructure/rdfa-utils';
 
@@ -58,6 +59,16 @@ export const LIST_TAG = 'ml-list';
 
 /** How a deletion expression begins. */
 export const DELETE_OPERATOR = '-';
+
+/**
+ * URL schemes that appear in RDF-position terms without being CURIEs.
+ *
+ * The same set `fields.js` uses, so a `rel=` naming `urn:…` resolves
+ * the same way a `property=` would.
+ */
+const NON_CURIE_SCHEMES = new Set([
+    'urn', 'mailto', 'tel', 'data', 'javascript', 'file', 'about'
+]);
 
 /**
  * The shadow root.
@@ -126,18 +137,42 @@ export const prototypeTemplate = function (root) {
  * applies to RDFa `rel=`, so `rdfs:member` on the prototype and
  * `rdfs:member` in the page's data name one predicate.
  *
+ * An undeclared prefix throws, rather than being passed through: the
+ * passthrough version made the query predicate the literal string
+ * `myns:member`, so the list rendered no rows at all, with no error. A
+ * typo must not look like an empty collection.
+ *
+ * A `rel=` naming several predicates is not a shape a membership
+ * declaration has, so it is refused rather than silently narrowed to
+ * the first.
+ *
  * @param {string} value - The `rel=` value as written.
  * @param {object} prefixes - Prefix → namespace map.
  * @param {?string} base - The document base URI.
- * @returns {?string} The absolute predicate URI, or null.
+ * @returns {string} The absolute predicate URI.
+ * @throws {UnresolvedTermError} When the term cannot be made absolute.
+ * @throws {TypeError} When the value names more than one predicate.
  */
 export const resolveMembership = function (value, prefixes = {}, base = null) {
-    const first = (value || '').trim().split(/\s+/)[0];
+    const terms = (value || '').trim().split(/\s+/).filter(Boolean);
 
-    if (!first) return null;
+    if (terms.length === 0) {
+        throw new UnresolvedTermError(value || '', 'rel');
+    }
+
+    if (terms.length > 1) {
+        throw new TypeError(
+            'A membership declaration names one predicate, not ' +
+            terms.length + ' (' + terms.join(' ') + ')'
+        );
+    }
+
+    const [first] = terms;
 
     if (first.charAt(0) === '#') {
-        return base ? new URL(first, base).href : null;
+        if (!base) throw new UnresolvedTermError(first, 'rel');
+
+        return new URL(first, base).href;
     }
 
     const colon = first.indexOf(':');
@@ -149,10 +184,16 @@ export const resolveMembership = function (value, prefixes = {}, base = null) {
             return prefixes[prefix] + first.substring(colon + 1);
         }
 
-        return first;
+        // A real scheme rather than a CURIE, the same test the rest of
+        // the package uses.
+        if (NON_CURIE_SCHEMES.has(prefix.toLowerCase())) return first;
+
+        throw new UnresolvedTermError(first, 'rel');
     }
 
-    return base ? new URL(first, base).href : null;
+    if (!base) throw new UnresolvedTermError(first, 'rel');
+
+    return new URL(first, base).href;
 };
 
 /**
@@ -365,17 +406,23 @@ export class ListElement extends FormElement {
         const declared = template.getAttribute('rel') !== null ?
             template.getAttribute('rel') : this.control.getAttribute('rel');
 
-        this.#membership = resolveMembership(
-            declared, this.#prefixes, this.#base
-        );
+        if (declared === null || declared === undefined ||
+            declared.trim() === '') {
 
-        if (!this.#membership) {
             throw new ListSetupError('membership',
                 '<' + this.localName + '> needs a rel= on its prototype ' +
                 '<template> to name the membership predicate; give the ' +
                 '<template> rel="rdfs:member" or whatever this ' +
                 'collection uses', this);
         }
+
+        // A `rel=` that cannot be resolved is a different failure from
+        // a missing one — an undeclared prefix, or several predicates —
+        // so it keeps its own error and message rather than being
+        // flattened into the missing-attribute case.
+        this.#membership = resolveMembership(
+            declared, this.#prefixes, this.#base
+        );
 
         if (!this.#listening) {
             this.addEventListener('click', (event) => this.#onClick(event));
@@ -424,13 +471,37 @@ export class ListElement extends FormElement {
      * honest, for no gain on a list this size.
      */
     render () {
+        // What the user has done and not yet submitted, which a
+        // rebuild must not throw away:
+        //
+        //   added    — rows that exist only as form state, with their
+        //              identity in a hidden membership input and
+        //              whatever the user has typed.
+        //   removed  — rows replaced by deletion holders. The graph
+        //              still holds them, so a naive rebuild would
+        //              resurrect them beside their own deletion
+        //              expressions.
+        const added = new Map();
+        const removed = new Set();
+
+        for (const row of this.#rows) {
+            if (row.querySelector('[data-membership]')) {
+                added.set(row.getAttribute('data-member'), row.cloneNode(true));
+            }
+        }
+
+        for (const holder of this.querySelectorAll('[data-deletions]')) {
+            removed.add(holder.getAttribute('data-deletions'));
+        }
+
         for (const row of this.#rows) row.remove();
 
         this.#rows = [];
 
         // The list is the graph's, so row markup the page shipped is
         // not a row. The prototype `<li>` stays — it holds the
-        // template and the add control.
+        // template and the add control. So do the deletion holders,
+        // which are in-flight state rather than markup.
         const control = this.control;
 
         for (const item of this.querySelectorAll('li')) {
@@ -444,8 +515,77 @@ export class ListElement extends FormElement {
         ) || [];
 
         for (const statement of members) {
-            this.#appendRow(identityOf(statement.object));
+            const identity = identityOf(statement.object);
+
+            // Bad graph data — a literal where a member resource
+            // belongs — is skipped rather than turned into a row about
+            // a string that was never a subject.
+            if (!identity) continue;
+            if (removed.has(identity)) continue;
+
+            const row = this.#appendRow(identity);
+
+            // The graph's value wins over anything the user had
+            // typed: a rebuild happens because the graph changed.
+            const pending = added.get(identity);
+
+            if (!pending) continue;
+
+            this.#restore(pending, row);
         }
+
+        // A row the user added and the graph does not know about yet
+        // is still the user's row.
+        for (const [identity, pending] of added) {
+            if (this.#rows.some((row) =>
+                row.getAttribute('data-member') === identity)) continue;
+
+            const row = this.#appendRow(identity);
+
+            if (row) this.#restore(pending, row);
+        }
+    }
+
+    /**
+     * Carry a pending row's live values onto its rebuilt counterpart.
+     *
+     * Matched positionally within the row, because a clone's fields are
+     * the same fields in the same order.
+     *
+     * @param {Element} pending - The row as it was, cloned.
+     * @param {?Element} row - The freshly built row.
+     */
+    #restore (pending, row) {
+        if (!pending || !row) return;
+
+        // The clone is detached, and a detached control has no live
+        // `.value` — the property reads empty while the value the user
+        // typed only ever lived in that property. Attaching the row's
+        // subtree to a detached container is what makes the clone's
+        // controls live again, so their values can be read at all.
+        const staging = (this.ownerDocument || document)
+            .createElement('div');
+
+        staging.hidden = true;
+        staging.append(pending);
+
+        const before = [...staging.querySelectorAll('[property]')];
+        const after = [...row.querySelectorAll('[property]')];
+
+        for (let i = 0; i < before.length && i < after.length; i++) {
+            const value = before[i].value;
+
+            if (value === '') continue;
+
+            // Both: the attribute so the DOM says what the control
+            // holds, the property so the form sends it, and the event
+            // so anything listening (a guard, a validator) re-reads.
+            after[i].setAttribute('value', value);
+            after[i].value = value;
+            after[i].dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        staging.remove();
     }
 
     /**
@@ -466,6 +606,12 @@ export class ListElement extends FormElement {
         // Recorded rather than asserted: this row is already a member,
         // so the RDFa it contributes on submit is its fields alone.
         row.setAttribute('data-member', identity);
+
+        // Marked so a form-level expansion can tell a row's fields from
+        // the form's own. Without the mark, a re-attach with a new
+        // graph would rewrite every live row's subject to the list's
+        // `about=` before this element got the chance to rebuild.
+        row.setAttribute('data-list-row', '');
         row.append(template.content.cloneNode(true));
 
         // In the document before expansion, not after: an expanded
@@ -481,11 +627,19 @@ export class ListElement extends FormElement {
             this.append(row);
         }
 
-        // The row's fields are the row's own assertions. They sit
-        // inside the prototype's `rel=`, which is what declares the
-        // membership predicate, so the expansion needs both halves of
-        // the row-subject seam: which subject to use, and to stop
-        // skipping fields under a `rel=`.
+        // The row's fields are the row's own assertions, about the row.
+        //
+        // The `subject` option is what makes that true: the row's
+        // fields inherit RDFa ancestry from wherever the row sits, and
+        // the list's own `about=` would otherwise claim them.
+        //
+        // `inCollection` is passed for a different reason than the
+        // name suggests. The membership `rel=` is on the `<template>`,
+        // which is *not* cloned into the row, so these fields are not
+        // under a `rel=` ancestor and the ordinary skip would not fire.
+        // It is passed so that a page whose prototype puts its fields
+        // inside a `rel=` wrapper — a nested row shape — works without
+        // the element having to know about it.
         expandFields(row, this.graph, {
             prefixes: this.#prefixes,
             base: this.#base,
@@ -493,13 +647,60 @@ export class ListElement extends FormElement {
             inCollection: true
         });
 
+        // What the graph said, recorded per field before the user can
+        // touch it. Removing a row has to delete what *is stored*, and
+        // an edited-then-removed row would otherwise delete the edited
+        // value — which matches nothing, and is dropped silently.
         for (const field of row.querySelectorAll('[name]')) {
-            this.#guardEmpty(field);
+            const stored = this.#storedValue(identity, field);
+
+            if (stored !== null) {
+                field.setAttribute('data-stored', stored);
+            }
+
+            this.#guardEmpty(field, stored !== null);
         }
 
         this.#rows.push(row);
 
         return row;
+    }
+
+    /**
+     * The value the graph holds for one of a row's fields.
+     *
+     * Read through the field's own expanded name, which is exactly what
+     * a submit would replace, so the value recorded is the value a
+     * deletion must match.
+     *
+     * @param {string} identity - The row subject.
+     * @param {Element} field - The control.
+     * @returns {?string} The lexical form, or null when the graph is
+     *   silent about this field.
+     */
+    #storedValue (identity, field) {
+        const property = (field.getAttribute('property') || '').trim();
+
+        if (!property || !this.graph) return null;
+
+        let predicate;
+
+        try {
+            predicate = fieldSpec(field, {
+                prefixes: this.#prefixes,
+                base: this.#base,
+                subject: identity
+            }).predicate;
+        }
+        catch {
+            return null;
+        }
+
+        if (!predicate) return null;
+
+        const seeded = seedValue(this.graph, { subject: identity, predicate });
+
+        return seeded === null ? null : String(seeded);
     }
 
     /**
@@ -516,9 +717,22 @@ export class ListElement extends FormElement {
      * so this is not a one-way door: type into the field and it
      * submits.
      *
+     * A field the graph *did* seed is never guarded. Disabling it would
+     * swallow a deliberate clear: the user selects the seeded text,
+     * deletes it, and the empty `=` expression that would wildcard the
+     * stored value never reaches the form. Such a field submits `=`
+     * with an empty value, which is exactly the intent.
+     *
      * @param {Element} field - The control to guard.
+     * @param {boolean} [seeded] - Whether the graph gave it a value.
      */
-    #guardEmpty (field) {
+    #guardEmpty (field, seeded = false) {
+        if (seeded) {
+            field.toggleAttribute('disabled', false);
+
+            return;
+        }
+
         const update = () => {
             field.toggleAttribute('disabled', field.value === '');
         };
@@ -586,10 +800,19 @@ export class ListElement extends FormElement {
         holder.hidden = true;
 
         for (const field of row.querySelectorAll('[property]')) {
+            const stored = field.getAttribute('data-stored');
+
+            // Delete what the graph holds. A field the user edited
+            // shows the new value, but the new value is not in the
+            // store — deleting it matches nothing, and Delta.apply
+            // drops a non-matching ground deletion without a word. A
+            // field with no recorded value yet was never in the graph,
+            // so its live value is the only candidate.
             const deletion = deletionField(field, {
                 subject: identity,
                 prefixes: this.#prefixes,
-                base: this.#base
+                base: this.#base,
+                value: stored !== null ? stored : undefined
             });
 
             holder.append(hiddenField(deletion.name, deletion.value, doc));
@@ -667,8 +890,15 @@ export class ListElement extends FormElement {
 export const identityOf = function (term) {
     if (!term) return null;
 
-    return term.termType === 'BlankNode' ?
-        '_:' + term.value : term.value;
+    if (term.termType === 'BlankNode') return '_:' + term.value;
+
+    // A member has to be a resource. A literal object is bad graph
+    // data, and treating its lexical form as a subject would have the
+    // element assert, seed, and delete statements about an IRI that
+    // was never a row.
+    if (term.termType !== 'NamedNode') return null;
+
+    return term.value;
 };
 
 export default ListElement;

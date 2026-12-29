@@ -363,6 +363,14 @@ export const expandFields = function (root, graph, options = {}) {
 
     for (const field of scope) {
         if (field.hasAttribute('rel')) continue;
+
+        // A row a custom element rendered belongs to that element: it
+        // expands its own fields with the row's subject, and a
+        // form-level pass would overwrite them with the form's. The
+        // check is skipped for the row-scoped invocation, which is that
+        // element doing its own expansion.
+        if (!options.subject && field.closest('[data-list-row]')) continue;
+
         if (!options.inCollection && inCollection(field)) continue;
 
         const spec = fieldSpec(field, {

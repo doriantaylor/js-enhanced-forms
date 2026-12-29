@@ -18,7 +18,6 @@
 import { test, expect } from '@playwright/test';
 
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
-const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
 /**
  * Install a form-shaped fragment and hand back what the expansion
