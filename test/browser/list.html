@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ml-list fixture</title>
+</head>
+<body>
+<!--
+    The collection data lives here, as ordinary RDFa, outside every
+    form: the whole document is the RDFa carrier, and the form carries
+    only what the element needs to orient. This is the shape the
+    README's "graph carries the data" principle asks for, and it is
+    what the render scenario asserts against.
+
+    Two observations, so the list has to order and identify more than
+    one row without being told anything about them.
+-->
+<div id="data" prefix="ex: https://example.com/vocab#
+  qb: http://purl.org/linked-data/cube#
+  rdfs: http://www.w3.org/2000/01/rdf-schema#">
+
+  <div about="#data-view" typeof="iivv:DataView"
+       prefix="iivv: https://vocab.methodandstructure.com/visualization#">
+    <link rel="iivv:subject" resource="#observations">
+  </div>
+
+  <div about="#observations" typeof="qb:ObservationGroup">
+    <link rel="rdfs:member" resource="#obs-1">
+    <link rel="rdfs:member" resource="#obs-2">
+    <link rel="rdfs:member" resource="#obs-3">
+  </div>
+
+  <div about="#obs-1" typeof="qb:Observation">
+    <span property="ex:label">first</span>
+    <meta property="qb:value" datatype="xsd:integer" content="10">
+  </div>
+
+  <div about="#obs-2" typeof="qb:Observation">
+    <span property="ex:label">second</span>
+    <meta property="qb:value" datatype="xsd:integer" content="20">
+  </div>
+
+  <div about="#obs-3" typeof="qb:Observation">
+    <span property="ex:label">third</span>
+    <meta property="qb:value" datatype="xsd:integer" content="30">
+  </div>
+</div>
+
+<form id="the-form" prefix="ex: https://example.com/vocab#
+  qb: http://purl.org/linked-data/cube#
+  rdfs: http://www.w3.org/2000/01/rdf-schema#
+  xsd: http://www.w3.org/2001/XMLSchema#">
+  <ml-list id="the-list" about="#data-view">
+    <ul>
+      <!--
+        Pre-rendered row markup: deliberately here, and deliberately
+        wrong, to prove it is ignored. The graph is the
+        pre-population; a row in the page is not a row in the list.
+      -->
+      <li><span>a stale row that must not survive</span></li>
+      <li>
+        <template rel="rdfs:member">
+          <span><input property="ex:label" datatype=""></span>
+          <span><input property="qb:value" datatype="xsd:integer"></span>
+          <button type="button" class="remove">×</button>
+        </template>
+        <button type="button" class="add">+</button>
+      </li>
+    </ul>
+  </ml-list>
+
+  <button type="submit">Save</button>
+</form>
+
+<script src="/test/browser/list-init.js" type="module"></script>
+</body>
+</html>

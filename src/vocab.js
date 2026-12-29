@@ -25,6 +25,16 @@
 export const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 
 /**
+ * The RDF Schema namespace.
+ *
+ * Used by pages to name a membership predicate (`rdfs:member`) on a
+ * list's prototype row, and by test fixtures for the same. Nothing in
+ * this package reads it as behaviour: which predicate means
+ * "membership" is the author's declaration, not the library's.
+ */
+export const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+
+/**
  * The Interactive Information Visualization Vocabulary.
  *
  * Prefix `iivv`, namespace `…/visualization#`. The `View` hierarchy is
