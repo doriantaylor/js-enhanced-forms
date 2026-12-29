@@ -250,6 +250,11 @@ export const resolveTerm = function (term, prefixes = {}, base = null,
  * @param {object} [options] - Resolution options.
  * @param {?string} [options.base] - An explicit base URI.
  * @param {object} [options.prefixes] - Prefix → namespace map.
+ * @param {?string} [options.subject] - A subject the caller supplies,
+ *   overriding what the field's own RDFa ancestry resolves to. A
+ *   cloned list row is the case: its fields sit inside the row's
+ *   `rel=`, whose subject is the collection, but the statements
+ *   belong to the row.
  * @returns {FieldSpec} What this field asserts.
  */
 export const fieldSpec = function (field, options = {}) {
@@ -281,7 +286,7 @@ export const fieldSpec = function (field, options = {}) {
 
     return {
         operator: REPLACE_OPERATOR,
-        subject: subjectOf(field, { base }),
+        subject: options.subject ?? subjectOf(field, { base }),
         predicate,
         datatype,
         language
@@ -329,11 +334,25 @@ export const inCollection = function (field) {
  * graph has something to say, a `value=` seeded from it. An author's
  * own `value=` is preserved when the graph is silent.
  *
+ * Two options exist for the list element's row clones, and only that
+ * case. A cloned row's fields sit inside the row's `rel=`, which
+ * declares the membership predicate, so the ordinary path would skip
+ * them as collection members and would resolve their subject to the
+ * collection rather than to the row. Passing `subject` and
+ * `inCollection: true` together says "these fields are the row's own
+ * assertions": the subject override names the row, and the
+ * collection skip is lifted for this invocation. The form-level path
+ * passes neither.
+ *
  * @param {Element|Document} root - Where to look for controls.
  * @param {?object} graph - The rdflib store to seed values from.
  * @param {object} [options] - Expansion options.
  * @param {object} [options.prefixes] - Prefix → namespace map.
  * @param {?string} [options.base] - An explicit base URI.
+ * @param {?string} [options.subject] - A subject every expanded field
+ *   asserts about, instead of its own RDFa ancestry.
+ * @param {boolean} [options.inCollection] - Expand fields that sit
+ *   inside a `rel=` ancestor rather than skipping them.
  * @returns {Element[]} The controls that were expanded.
  */
 export const expandFields = function (root, graph, options = {}) {
@@ -344,9 +363,13 @@ export const expandFields = function (root, graph, options = {}) {
 
     for (const field of scope) {
         if (field.hasAttribute('rel')) continue;
-        if (inCollection(field)) continue;
+        if (!options.inCollection && inCollection(field)) continue;
 
-        const spec = fieldSpec(field, { prefixes, base: options.base });
+        const spec = fieldSpec(field, {
+            prefixes,
+            base: options.base,
+            subject: options.subject
+        });
 
         field.setAttribute('name', buildNameExpression(spec, prefixes));
 
@@ -413,8 +436,15 @@ export const setFieldValue = function (field, value) {
 export const seedValue = function (graph, spec) {
     if (!graph || !spec.subject || !spec.predicate) return null;
 
+    // A blank node row is spelled `_:label`, which is what RDF-KV reads
+    // back, but `sym()` would make a named node of it — a node with a
+    // colon in its IRI that matches nothing in the store. The store's
+    // own blank-node factory is the one that finds the statements.
+    const subject = spec.subject.startsWith('_:') ?
+        graph.bnode(spec.subject.substring(2)) : graph.sym(spec.subject);
+
     const statements = graph.statementsMatching(
-        graph.sym(spec.subject), graph.sym(spec.predicate), null
+        subject, graph.sym(spec.predicate), null
     );
 
     if (!statements || !statements.length) return null;

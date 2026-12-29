@@ -37,7 +37,7 @@ export const processForm = function (form, data, options = {}) {
     }
 
     const doc = form.ownerDocument || document;
-    const prefixes = formPrefixes(doc, options.prefixes);
+    const prefixes = formPrefixes(doc, options.prefixes, form);
 
     // A subject is required by the constructor even when every field
     // name carries its own; the document URI is the RDFa default.
