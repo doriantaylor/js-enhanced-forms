@@ -17,6 +17,12 @@ export { FormElement, NoFormGraphError } from './element.js';
 
 export { SparklineElement, SPARKLINE_PARAMETERS } from './sparkline.js';
 
+export { ListElement, LIST_TAG, ListSetupError, DELETE_OPERATOR,
+    membershipName, deletionField, resolveMembership, identityOf,
+    newRowId, controlItem, prototypeTemplate } from './list.js';
+
+export { RDF, RDFS, IIVV, TFO, REL, TFO_REL } from './vocab.js';
+
 export { InflectElement, INFLECT_SELECTOR, isSingular } from './inflect.js';
 
 export { placeParameters } from './parameters.js';
