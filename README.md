@@ -78,13 +78,13 @@ as well as a constraint and partial application:
 
 # The view: three relations, not six. `subject` names the Partial the
 # form emits (which is also what the model consumes); `display` names the
-# bound display Partial; `input` names the coordinate transform. The
+# bound display Partial; `gesture` names the coordinate transform. The
 # iivv: vocabulary is the Interactive Information Visualization
 # Vocabulary -- see the note below.
 <#dwell-time-sparkline> a iivv:FunctionView ;
   iivv:subject <#dwell-time> ;
   iivv:display <#display> ;
-  iivv:input <#sparkline-parameters> .
+  iivv:gesture <#sparkline-parameters> .
 
 # The widget keeps both shape parameters at or above 1. This is the
 # bathtub narrowing above, bound to the parameters it applies to; the

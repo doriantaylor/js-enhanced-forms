@@ -350,11 +350,10 @@ export class SparklineElement extends FormElement {
         // `iivv:subject` is the function the view is *of* -- for a
         // FunctionView a tfo:Function or tfo:Partial, and the Partial is
         // the parametrization the form emits. `iivv:display` is the
-        // function that draws it. `iivv:input` is the one that reads
-        // pointer input, which this package calls the gesture.
+        // function that draws it. `iivv:gesture` reads pointer input.
         this.#model = objectOf(graph, widget, REL.subject, base);
         this.#displays = objectOf(graph, widget, REL.display, base);
-        this.#gesture = objectOf(graph, widget, REL.input, base);
+        this.#gesture = objectOf(graph, widget, REL.gesture, base);
 
         // One ordered parameter list, read off the model Partial. It is
         // the canonical order for both the display function and the
