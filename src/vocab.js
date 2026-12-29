@@ -48,9 +48,7 @@ export const TFO = 'https://vocab.methodandstructure.com/transformation#';
  *             `qb:DataSet` or `qb:ObservationGroup`.
  *   display — the function that draws it. May be a `tfo:Function` or a
  *             `tfo:Partial`, the latter carrying its own bound arguments.
- *   input   — the function that turns user input into parameters. The
- *             vocabulary calls it the "input transformation function";
- *             in this package that is the gesture.
+ *   gesture — the function that turns pointer input into parameters.
  *
  * Note what is absent, and why. No property for the parameters a view
  * owns: they are the subject Partial's own `tfo:parameter`. No property
@@ -64,7 +62,7 @@ export const REL = Object.freeze({
     dataView: IIVV + 'DataView',
     subject: IIVV + 'subject',
     display: IIVV + 'display',
-    input: IIVV + 'input'
+    gesture: IIVV + 'gesture'
 });
 
 /**
