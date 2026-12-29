@@ -2,7 +2,7 @@
 <html lang="en"
       prefix="tfo: https://vocab.methodandstructure.com/transformation#
               xsd: http://www.w3.org/2001/XMLSchema#
-              spv: https://vocab.methodandstructure.com/stochastic#">
+              iivv: https://vocab.methodandstructure.com/visualization#">
 <head>
 <meta charset="utf-8">
 <title>sparkline fixture</title>
@@ -103,11 +103,11 @@
         datatype="xsd:decimal" content="25">
 </div>
 
-<!-- The widget: three relations, not six. -->
-<span id="widget-def" about="#dwell-time-sparkline" typeof="spv:Widget">
-  <meta property="spv:model" content="#dwell-time">
-  <meta property="spv:displays" content="#display">
-  <meta property="spv:gesture" content="#sparkline-parameters">
+<!-- The view: three relations, not six. -->
+<span id="widget-def" about="#dwell-time-sparkline" typeof="iivv:FunctionView">
+  <meta property="iivv:subject" content="#dwell-time">
+  <meta property="iivv:display" content="#display">
+  <meta property="iivv:input" content="#sparkline-parameters">
 </span>
 
 <form id="spark-form">

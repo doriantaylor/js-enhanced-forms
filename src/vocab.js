@@ -1,22 +1,22 @@
 /*
- * The vocabulary this package reads.
+ * The vocabularies this package reads.
  *
- * Every term the code depends on is named here, once, and nowhere else.
+ * Every IRI the code depends on is named here, once, and nowhere else.
  * The point is not abstraction for its own sake: it is that a term which
- * is provisional today can be redirected by editing one line, and a term
- * which does not exist yet is visible as a hole rather than compiled
- * invisibly into a string somewhere.
+ * is provisional or not yet minted is visible as a hole rather than
+ * compiled invisibly into a string somewhere.
  *
- * Anything already sanctioned belongs to an existing vocabulary and is
- * used by its own name:
+ * Two vocabularies do the work:
  *
- *   tfo:Function, tfo:Partial, tfo:parameter, tfo:parameter-list,
- *   tfo:function, tfo:implementation, tfo:Range (with tfo:low/high)
+ *   iivv: — the Interactive Information Visualization Vocabulary, which
+ *           relates a *view* to its subject and to the functions that
+ *           draw it and read input for it.
+ *   tfo:  — the Transformation Functions Ontology, which describes the
+ *           functions themselves, their parameters, and their
+ *           implementations.
  *
- * Only the widget relations are this package's own, and they are
- * provisional: the namespace is not minted and the terms are not
- * published. `tfo-expansions.org` in the portal records what is needed
- * and why.
+ * The split is clean and worth keeping in mind: iivv says *what a view
+ * relates*, tfo says *what the things it relates are*.
  */
 
 /**
@@ -25,38 +25,46 @@
 export const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 
 /**
+ * The Interactive Information Visualization Vocabulary.
+ *
+ * Prefix `iivv`, namespace `…/visualization#`. The `View` hierarchy is
+ * the part this package uses: a `View` relates a subject resource to a
+ * display function and an input function.
+ */
+export const IIVV = 'https://vocab.methodandstructure.com/visualization#';
+
+/**
  * The transformation functions ontology.
  */
 export const TFO = 'https://vocab.methodandstructure.com/transformation#';
 
 /**
- * The provisional widget namespace.
+ * The view relations, in one object so no caller re-spells them.
  *
- * Used until the stochastic vocabulary grows these terms; the author is
- * amending the ontologies out of band, so this constant is the single
- * place a namespace change has to land.
- */
-export const WIDGET = 'https://vocab.methodandstructure.com/stochastic#';
-
-/**
- * The widget relations, in one object so no caller re-spells them.
+ * There are three, and there is no fourth:
  *
- * `model` names the `tfo:Partial` the form emits — the same resource the
- * dynamical model consumes, which is why it is not a separate function
- * reference. `displays` names the *bound* display `tfo:Partial`, not a
- * bare function, because it carries its own arguments.
+ *   subject — what the view is *of*. For a `FunctionView` this is a
+ *             `tfo:Function` or `tfo:Partial`; for a `DataView` a
+ *             `qb:DataSet` or `qb:ObservationGroup`.
+ *   display — the function that draws it. May be a `tfo:Function` or a
+ *             `tfo:Partial`, the latter carrying its own bound arguments.
+ *   input   — the function that turns user input into parameters. The
+ *             vocabulary calls it the "input transformation function";
+ *             in this package that is the gesture.
  *
- * Note there is no term for `edits` (the widget's parameter set comes
- * from the Partial's own `tfo:parameter`), no term for `narrows` (the
- * widget's constraints are `sh:NodeShape` restrictions), and no term for
- * tuning (the tuning scales are ordinary `tfo:Parameter`s on the gesture
- * function). Three relations, not six.
+ * Note what is absent, and why. No property for the parameters a view
+ * owns: they are the subject Partial's own `tfo:parameter`. No property
+ * for the function sent downstream: that *is* the subject. No property
+ * for presentation narrowing: a SHACL restriction already says it. Each
+ * of those would be a second route to a fact that already has one.
  */
 export const REL = Object.freeze({
-    type: WIDGET + 'Widget',
-    model: WIDGET + 'model',
-    displays: WIDGET + 'displays',
-    gesture: WIDGET + 'gesture'
+    view: IIVV + 'View',
+    functionView: IIVV + 'FunctionView',
+    dataView: IIVV + 'DataView',
+    subject: IIVV + 'subject',
+    display: IIVV + 'display',
+    input: IIVV + 'input'
 });
 
 /**
